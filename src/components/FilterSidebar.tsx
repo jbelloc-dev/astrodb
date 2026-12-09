@@ -11,8 +11,10 @@ import {
   X,
   Layers,
   Database,
-  CalendarRange
+  CalendarRange,
+  ChevronDown
 } from 'lucide-react';
+import { DateRangeCalendar, formatDay } from './DateRangeCalendar';
 import { FitsFilterState } from '../types/fits';
 
 interface FilterSidebarProps {
@@ -26,6 +28,8 @@ interface FilterSidebarProps {
   onCloseDesktop?: () => void;
   totalFiltered: number;
   totalAll: number;
+  /** Frames per capture day ("YYYY-MM-DD" -> count), for the calendar. */
+  captureDays: Map<string, number>;
 }
 
 /**
@@ -75,9 +79,12 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   onCloseMobile,
   onCloseDesktop,
   totalFiltered,
-  totalAll
+  totalAll,
+  captureDays
 }) => {
   const frameTypes = ['ALL', 'LIGHT', 'DARK', 'FLAT', 'BIAS'];
+
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
 
   const handleTextChange = (key: keyof FitsFilterState, value: any) => {
     onFilterChange({ ...filters, [key]: value });
@@ -306,19 +313,43 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
         </div>
       </div>
 
-      {/* Date Range Filter */}
+      {/* Date Range Filter: calendar marking the nights with photos + typed dates */}
       <div className="space-y-1.5 pt-2 border-t border-slate-700/40">
-        <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5 uppercase tracking-wider">
-          <CalendarRange className="w-3 h-3 text-slate-400" />
-          <span>Rang de Dates de Captura</span>
-        </label>
+        <button
+          type="button"
+          id="btn-date-calendar"
+          onClick={() => setIsCalendarOpen(o => !o)}
+          className="w-full flex items-center justify-between text-[11px] font-medium text-slate-400 uppercase tracking-wider hover:text-slate-200"
+          aria-expanded={isCalendarOpen}
+        >
+          <span className="flex items-center gap-1.5">
+            <CalendarRange className="w-3 h-3 text-slate-400" />
+            <span>Rang de Dates de Captura</span>
+          </span>
+          <span className="flex items-center gap-1 normal-case tracking-normal font-mono text-blue-300">
+            {filters.date_from || filters.date_to
+              ? filters.date_from === filters.date_to
+                ? formatDay(filters.date_from)
+                : `${formatDay(filters.date_from) || '…'} → ${formatDay(filters.date_to) || '…'}`
+              : <span className="text-slate-500 font-sans">Totes</span>}
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isCalendarOpen ? 'rotate-180' : ''}`} />
+          </span>
+        </button>
+        {isCalendarOpen && (
+          <DateRangeCalendar
+            from={filters.date_from}
+            to={filters.date_to}
+            captureDays={captureDays}
+            onChange={(date_from, date_to) => onFilterChange({ ...filters, date_from, date_to })}
+          />
+        )}
         <div className="flex items-center gap-2">
           <input
             id="filter-date-from"
             type="date"
             value={filters.date_from}
             onChange={(e) => handleTextChange('date_from', e.target.value)}
-            className="w-1/2 bg-[#0D1117] border border-slate-700 focus:border-blue-500 rounded px-2 py-1 text-[11px] text-slate-200 font-mono focus:outline-none"
+            className="w-1/2 min-w-0 bg-[#0D1117] border border-slate-700 focus:border-blue-500 rounded px-1.5 py-1 text-[11px] text-slate-200 font-mono focus:outline-none [color-scheme:dark]"
           />
           <span className="text-slate-600">-</span>
           <input
@@ -326,7 +357,7 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
             type="date"
             value={filters.date_to}
             onChange={(e) => handleTextChange('date_to', e.target.value)}
-            className="w-1/2 bg-[#0D1117] border border-slate-700 focus:border-blue-500 rounded px-2 py-1 text-[11px] text-slate-200 font-mono focus:outline-none"
+            className="w-1/2 min-w-0 bg-[#0D1117] border border-slate-700 focus:border-blue-500 rounded px-1.5 py-1 text-[11px] text-slate-200 font-mono focus:outline-none [color-scheme:dark]"
           />
         </div>
       </div>

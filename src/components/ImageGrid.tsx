@@ -1,4 +1,5 @@
 import { smallThumbUrl } from '../utils/thumbUrl';
+import { obsDate } from '../utils/filterImages';
 import React from 'react';
 import { 
   Eye, 
@@ -229,8 +230,14 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
                   </div>
                 )}
                 <div className="flex items-center justify-between text-slate-500">
-                  <span>{new Date(img.date_obs).toLocaleDateString()}</span>
-                  <span>{new Date(img.date_obs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} UTC</span>
+                  {obsDate(img.date_obs) ? (
+                    <>
+                      <span>{obsDate(img.date_obs)!.toLocaleDateString()}</span>
+                      <span>{obsDate(img.date_obs)!.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} UTC</span>
+                    </>
+                  ) : (
+                    <span className="italic">Sense data de captura</span>
+                  )}
                 </div>
               </div>
 

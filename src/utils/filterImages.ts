@@ -58,6 +58,13 @@ function angleInRange(value: number | null, min: number, max: number, active: bo
   return a >= min || a <= max;
 }
 
+/** Capture date as a Date, or null when the frame has none (or it is unreadable). */
+export function obsDate(v: unknown): Date | null {
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  const d = new Date(String(v));
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
 /** "YYYY-MM-DD" from DATE-OBS, also accepting "YYYY/MM/DD" or "YYYY.MM.DD". */
 function obsDay(date: unknown): string {
   const m = /^(\d{4})[-/.](\d{2})[-/.](\d{2})/.exec(String(date ?? '').trim());

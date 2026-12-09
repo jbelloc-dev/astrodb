@@ -126,7 +126,9 @@ export class FitsParser {
       headerMap['DATE'] ||
       headerMap['UT-DATE'] ||
       inferred.date ||
-      new Date().toISOString()
+      // No capture date in the header: leave it empty. Using "now" here made
+      // these frames look like the newest ones and list them first.
+      ''
     ).toString().trim();
 
     const filter_name = (

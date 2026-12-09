@@ -5,6 +5,8 @@ import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import Database from 'better-sqlite3';
 import { createNasScanner } from './server/nasScanner';
+import { createBasicAuth } from './server/auth';
+import { createSqlConsole } from './server/sqlConsole';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -249,9 +251,24 @@ const nasScanner = createNasScanner({
   saveRows: (rows) => insertManyTx(rows)
 });
 
+const sqlConsole = createSqlConsole({
+  dbFilePath: DB_FILE_PATH,
+  writeDb: db,
+  allowWrite: /^(1|true|yes)$/i.test(process.env.ASTRODB_SQL_ALLOW_WRITE || '')
+});
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
+
+  // Basic auth for everything (UI, API, thumbnails) when ASTRODB_PASSWORD is set.
+  const auth = createBasicAuth();
+  if (auth.enabled) {
+    console.log(`Autenticació bàsica activada (usuari: ${auth.user})`);
+  } else {
+    console.warn('AVÍS: ASTRODB_PASSWORD no està definit; AstroDB és accessible sense contrasenya.');
+  }
+  app.use(auth.middleware);
 
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
@@ -452,30 +469,17 @@ async function startServer() {
     }
   });
 
-  // Execute arbitrary SQL query (for SQL Explorer console)
+  // SQL Explorer console. Read-only unless ASTRODB_SQL_ALLOW_WRITE=true.
+  app.get('/api/sql/info', (req: Request, res: Response) => {
+    res.json({ success: true, readOnly: !sqlConsole.allowWrite });
+  });
+
   app.post('/api/sql/execute', (req: Request, res: Response) => {
-    try {
-      const { sql } = req.body;
-
-      if (!sql || typeof sql !== 'string') {
-        return res.status(400).json({ success: false, error: 'Missing SQL query' });
-      }
-
-      const trimmed = sql.trim();
-      const isSelect = trimmed.toUpperCase().startsWith('SELECT') || trimmed.toUpperCase().startsWith('PRAGMA') || trimmed.toUpperCase().startsWith('EXPLAIN');
-
-      if (isSelect) {
-        const rows = db.prepare(trimmed).all() as Record<string, any>[];
-        const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
-        return res.json({ success: true, columns, rows, rowCount: rows.length });
-      } else {
-        db.exec(trimmed);
-        return res.json({ success: true, message: 'Query executed successfully' });
-      }
-    } catch (err: any) {
-      console.error('SQL Execution Error:', err);
-      res.status(400).json({ success: false, error: err.message });
+    const result = sqlConsole.execute(req.body?.sql);
+    if ('error' in result) {
+      return res.status(result.status).json({ success: false, error: result.error });
     }
+    res.json(result);
   });
 
   // Export full SQL database dump or SQLite binary

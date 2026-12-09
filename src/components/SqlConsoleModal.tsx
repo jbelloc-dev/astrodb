@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   X, 
   Play, 
@@ -27,6 +27,15 @@ export const SqlConsoleModal: React.FC<SqlConsoleModalProps> = ({
   );
   const [result, setResult] = useState<SqlQueryResult | null>(null);
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
+  const [readOnly, setReadOnly] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/sql/info')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => setReadOnly(d ? Boolean(d.readOnly) : null))
+      .catch(() => setReadOnly(null));
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -104,6 +113,16 @@ export const SqlConsoleModal: React.FC<SqlConsoleModalProps> = ({
                 <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/30 font-mono font-normal">
                   SQLite Engine
                 </span>
+                {readOnly !== null && (
+                  <span
+                    title={readOnly ? 'Només es permeten consultes de lectura' : 'Les escriptures estan permeses (ASTRODB_SQL_ALLOW_WRITE)'}
+                    className={`text-[10px] px-2 py-0.5 rounded border font-mono font-normal ${readOnly
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-amber-500/10 text-amber-300 border-amber-500/30'}`}
+                  >
+                    {readOnly ? 'Només lectura' : 'Lectura i escriptura'}
+                  </span>
+                )}
               </h2>
               <p className="text-[11px] text-slate-400">
                 Executa consultes relacionals sobre la taula <code className="text-blue-400 font-mono">fits_images</code>

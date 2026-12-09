@@ -399,7 +399,10 @@ export class SqlStorage {
         body: JSON.stringify({ sql })
       });
 
-      if (res.ok) {
+      // A JSON body (success or error, e.g. 403 read-only) is the server's real
+      // answer: show it instead of silently falling back to the local stub.
+      const isJson = (res.headers.get('content-type') || '').includes('application/json');
+      if (isJson) {
         const data = await res.json();
         const endTime = performance.now();
 

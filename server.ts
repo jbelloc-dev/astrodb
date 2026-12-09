@@ -65,6 +65,25 @@ CREATE INDEX IF NOT EXISTS idx_hash ON fits_images(file_hash);
 CREATE INDEX IF NOT EXISTS idx_path ON fits_images(file_path);
 `;
 
+/**
+ * Earlier imports stored the import time as date_obs when the FITS header had
+ * no DATE-OBS / DATE / UT-DATE, so frames without a real capture date showed
+ * up as the newest. Clear those (only rows whose stored header is known and
+ * has none of those keywords), so they sort last. Runs once per start-up and
+ * is idempotent.
+ */
+function clearInventedCaptureDates() {
+  const res = db.prepare(`
+    UPDATE fits_images SET date_obs = NULL
+    WHERE date_obs IS NOT NULL AND date_obs != ''
+      AND json_valid(headers_json) AND headers_json NOT IN ('{}', '')
+      AND COALESCE(TRIM(json_extract(headers_json, '$."DATE-OBS"')), '') = ''
+      AND COALESCE(TRIM(json_extract(headers_json, '$."DATE"')), '') = ''
+      AND COALESCE(TRIM(json_extract(headers_json, '$."UT-DATE"')), '') = ''
+  `).run();
+  if (res.changes > 0) console.log(`${res.changes} fotos sense data de captura al FITS: data inventada esborrada`);
+}
+
 // Every column except headers_json: what the catalogue list needs.
 const LIST_COLUMNS = `id, file_name, file_path, file_size, file_hash, object_name, object_category,
   image_type, exposure_time, sensor_temp, rotation_angle, date_obs, filter_name, telescope, camera,
@@ -104,6 +123,7 @@ const db = new Database(DB_FILE_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('synchronous = NORMAL');
 db.exec(SCHEMA_SQL);
+clearInventedCaptureDates();
 
 // --- Thumbnail file storage helpers -----------------------------------
 
@@ -246,7 +266,7 @@ function toImageRow(img: any) {
     exposure_time: img.exposure_time !== undefined ? Number(img.exposure_time) : 0,
     sensor_temp: img.sensor_temp !== null && img.sensor_temp !== undefined ? Number(img.sensor_temp) : null,
     rotation_angle: img.rotation_angle !== null && img.rotation_angle !== undefined ? Number(img.rotation_angle) : null,
-    date_obs: img.date_obs || new Date().toISOString(),
+    date_obs: img.date_obs || null,
     filter_name: img.filter_name || 'None',
     telescope: img.telescope || '',
     camera: img.camera || '',
@@ -461,7 +481,8 @@ async function startServer() {
         params.push(Number(max_temp));
       }
 
-      query += ' ORDER BY date_obs DESC, created_at DESC LIMIT ? OFFSET ?';
+      // Newest capture first; frames without a capture date go last.
+      query += " ORDER BY (date_obs IS NULL OR date_obs = '') ASC, date_obs DESC, created_at DESC LIMIT ? OFFSET ?";
       params.push(parseInt(limit as string, 10) || 50000, parseInt(offset as string, 10) || 0);
 
       const rows = db.prepare(query).all(...params);

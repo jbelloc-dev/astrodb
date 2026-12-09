@@ -106,12 +106,16 @@ export class FitsParser {
       headerMap['SENS-TMP'] !== undefined ? Number(headerMap['SENS-TMP']) :
       inferred.temp !== undefined ? inferred.temp : null;
 
-    let rotation_angle = headerMap['ROTATANG'] !== undefined ? Number(headerMap['ROTATANG']) :
-      headerMap['ROTANGLE'] !== undefined ? Number(headerMap['ROTANGLE']) :
-      headerMap['POSANGLE'] !== undefined ? Number(headerMap['POSANGLE']) :
-      headerMap['CROTA2'] !== undefined ? Number(headerMap['CROTA2']) :
-      headerMap['CROTA1'] !== undefined ? Number(headerMap['CROTA1']) :
-      inferred.angle !== undefined ? inferred.angle : null;
+    // First of these keywords holding a real number (an empty or text value
+    // used to become 0° or NaN and hide the next keyword).
+    let rotation_angle: number | null = null;
+    for (const key of ['ROTATANG', 'ROTANGLE', 'POSANGLE', 'CROTA2', 'CROTA1']) {
+      const v = headerMap[key];
+      if (v === undefined || v === null || String(v).trim() === '') continue;
+      const n = Number(v);
+      if (Number.isFinite(n)) { rotation_angle = n; break; }
+    }
+    if (rotation_angle === null && inferred.angle !== undefined) rotation_angle = inferred.angle;
 
     if (rotation_angle !== null) {
       rotation_angle = ((rotation_angle % 360) + 360) % 360;
@@ -122,7 +126,9 @@ export class FitsParser {
       headerMap['DATE'] ||
       headerMap['UT-DATE'] ||
       inferred.date ||
-      new Date().toISOString()
+      // No capture date in the header: leave it empty. Using "now" here made
+      // these frames look like the newest ones and list them first.
+      ''
     ).toString().trim();
 
     const filter_name = (

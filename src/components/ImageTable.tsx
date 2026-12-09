@@ -1,4 +1,5 @@
 import { smallThumbUrl } from '../utils/thumbUrl';
+import { obsDate } from '../utils/filterImages';
 import React from 'react';
 import { 
   Eye, 
@@ -253,10 +254,16 @@ export const ImageTable: React.FC<ImageTableProps> = ({
 
                   {/* Date */}
                   <td className="p-3 text-slate-400 text-[11px]">
-                    <div>{new Date(img.date_obs).toLocaleDateString()}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {new Date(img.date_obs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                    </div>
+                    {obsDate(img.date_obs) ? (
+                      <>
+                        <div>{obsDate(img.date_obs)!.toLocaleDateString()}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {obsDate(img.date_obs)!.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="italic text-slate-500">Sense data</div>
+                    )}
                   </td>
 
                   {/* Dimensions */}

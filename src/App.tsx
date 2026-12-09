@@ -19,6 +19,7 @@ import {
 import { FitsMetadata, FitsFilterState, AstroStats } from './types/fits';
 import { FitsParser } from './utils/fitsParser';
 import { generateSampleAstroLibrary } from './utils/sampleData';
+import { DEFAULT_FILTERS, filterAndSortImages, distinctNames } from './utils/filterImages';
 import { SqlStorage } from './utils/sqlStorage';
 import { useDebouncedValue } from './utils/useDebouncedValue';
 
@@ -35,22 +36,7 @@ import { DuplicatesModal } from './components/DuplicatesModal';
 import { DownloadZipModal } from './components/DownloadZipModal';
 import { StatsDashboard } from './components/StatsDashboard';
 
-const DEFAULT_FILTERS: FitsFilterState = {
-  search: '',
-  image_type: 'ALL',
-  filter_name: 'ALL',
-  object_name: 'ALL',
-  min_exposure: 0,
-  max_exposure: 3600,
-  min_temp: -30,
-  max_temp: 35,
-  min_angle: 0,
-  max_angle: 360,
-  date_from: '',
-  date_to: '',
-  sortBy: 'date_obs',
-  sortOrder: 'desc'
-};
+
 
 export default function App() {
   const [images, setImages] = useState<FitsMetadata[]>([]);
@@ -258,106 +244,30 @@ export default function App() {
   const debouncedSearch = useDebouncedValue(filters.search, 150);
 
   // Filter & Search computation
-  const filteredImages = useMemo(() => {
-    return images.filter(img => {
-      // Search
-      if (debouncedSearch) {
-        const term = debouncedSearch.toLowerCase();
-        const matchesName = img.object_name.toLowerCase().includes(term);
-        const matchesFile = img.file_name.toLowerCase().includes(term);
-        const matchesTelescope = (img.telescope || '').toLowerCase().includes(term);
-        const matchesCamera = (img.camera || '').toLowerCase().includes(term);
-        const matchesTags = (img.custom_tags || '').toLowerCase().includes(term);
-        if (!matchesName && !matchesFile && !matchesTelescope && !matchesCamera && !matchesTags) {
-          return false;
-        }
-      }
-
-      // Frame Type
-      if (filters.image_type !== 'ALL') {
-        if (img.image_type.toUpperCase() !== filters.image_type.toUpperCase()) {
-          return false;
-        }
-      }
-
-      // Optical Filter
-      if (filters.filter_name !== 'ALL') {
-        if ((img.filter_name || '').toUpperCase() !== filters.filter_name.toUpperCase()) {
-          return false;
-        }
-      }
-
-      // Object Name
-      if (filters.object_name !== 'ALL') {
-        if (img.object_name !== filters.object_name) {
-          return false;
-        }
-      }
-
-      // Exposure time
-      if (img.exposure_time < filters.min_exposure || img.exposure_time > filters.max_exposure) {
-        return false;
-      }
-
-      // Sensor Temp
-      if (img.sensor_temp !== null) {
-        if (img.sensor_temp > filters.max_temp || img.sensor_temp < filters.min_temp) {
-          return false;
-        }
-      }
-
-      // Rotation Angle
-      if (img.rotation_angle !== null) {
-        if (img.rotation_angle < filters.min_angle || img.rotation_angle > filters.max_angle) {
-          return false;
-        }
-      }
-
-      // Date range (compares the YYYY-MM-DD prefix, so this stays correct
-      // regardless of the time-of-day or timezone suffix in date_obs)
-      if (filters.date_from || filters.date_to) {
-        const obsDate = (img.date_obs || '').slice(0, 10);
-        if (filters.date_from && obsDate < filters.date_from) return false;
-        if (filters.date_to && obsDate > filters.date_to) return false;
-      }
-
-      return true;
-    }).sort((a, b) => {
-      let valA: any = a[filters.sortBy];
-      let valB: any = b[filters.sortBy];
-
-      if (valA === null || valA === undefined) valA = '';
-      if (valB === null || valB === undefined) valB = '';
-
-      if (typeof valA === 'string') {
-        return filters.sortOrder === 'asc' 
-          ? valA.localeCompare(String(valB)) 
-          : String(valB).localeCompare(valA);
-      }
-
-      return filters.sortOrder === 'asc' ? valA - valB : valB - valA;
-    });
-    // Deliberately depends on the individual fields (not the whole `filters`
-    // object) and on `debouncedSearch` rather than `filters.search`, so
-    // typing in the search box doesn't force this to recompute on every
-    // keystroke — only once the debounce settles.
-  }, [
-    images,
-    debouncedSearch,
-    filters.image_type,
-    filters.filter_name,
-    filters.object_name,
-    filters.min_exposure,
-    filters.max_exposure,
-    filters.min_temp,
-    filters.max_temp,
-    filters.min_angle,
-    filters.max_angle,
-    filters.date_from,
-    filters.date_to,
-    filters.sortBy,
-    filters.sortOrder
-  ]);
+  const filteredImages = useMemo(
+    () => filterAndSortImages(images, { ...filters, search: debouncedSearch }),
+    // Depends on the individual fields (not the whole `filters` object) and on
+    // `debouncedSearch` rather than `filters.search`, so typing in the search
+    // box only recomputes once the debounce settles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      images,
+      debouncedSearch,
+      filters.image_type,
+      filters.filter_name,
+      filters.object_name,
+      filters.min_exposure,
+      filters.max_exposure,
+      filters.min_temp,
+      filters.max_temp,
+      filters.min_angle,
+      filters.max_angle,
+      filters.date_from,
+      filters.date_to,
+      filters.sortBy,
+      filters.sortOrder
+    ]
+  );
 
   // Cap the number of cards/rows actually mounted in the DOM at once. Even
   // with the backend fixed, a catalog of several thousand frames rendered as
@@ -468,21 +378,8 @@ export default function App() {
   }, [filters]);
 
   // Extract distinct objects & filters for dropdowns
-  const availableObjects = useMemo(() => {
-    const set = new Set<string>();
-    images.forEach(i => {
-      if (i.object_name && i.object_name !== 'Desconegut') set.add(i.object_name);
-    });
-    return Array.from(set).sort();
-  }, [images]);
-
-  const availableFilters = useMemo(() => {
-    const set = new Set<string>();
-    images.forEach(i => {
-      if (i.filter_name) set.add(i.filter_name);
-    });
-    return Array.from(set).sort();
-  }, [images]);
+  const availableObjects = useMemo(() => distinctNames(images, 'object_name', ['Desconegut']), [images]);
+  const availableFilters = useMemo(() => distinctNames(images, 'filter_name'), [images]);
 
   // Selection helpers
   const handleToggleSelect = (id: string) => {

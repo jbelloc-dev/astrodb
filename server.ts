@@ -8,6 +8,7 @@ import { createNasScanner } from './server/nasScanner';
 import { createDuplicateTools, HttpError } from './server/duplicates';
 import { createBasicAuth } from './server/auth';
 import { createSqlConsole } from './server/sqlConsole';
+import { createFitsZip, parseIds, ZipRequestError } from './server/fitsZip';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -277,6 +278,8 @@ const duplicates = createDuplicateTools({
   }
 }
 
+const fitsZip = createFitsZip({ db, root: nasScanner.root });
+
 const sqlConsole = createSqlConsole({
   dbFilePath: DB_FILE_PATH,
   writeDb: db,
@@ -347,6 +350,37 @@ async function startServer() {
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
+  });
+
+  // Several originals as one ZIP, streamed from the NAS (read-only, no temp
+  // files). /check returns what would be included so the UI can confirm;
+  // the download itself is a plain form POST so the browser handles it
+  // natively (progress, Basic auth credentials, no memory limit).
+  app.post('/api/images/download-zip/check', (req: Request, res: Response) => {
+    try {
+      const p = fitsZip.plan(parseIds(req.body?.ids));
+      res.json({
+        success: true,
+        files: p.entries.length,
+        totalBytes: p.totalBytes,
+        objects: p.objects,
+        fileName: fitsZip.zipFileName(p),
+        skipped: p.skipped
+      });
+    } catch (err: any) {
+      res.status(err instanceof ZipRequestError ? 400 : 500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post('/api/images/download-zip', (req: Request, res: Response) => {
+    let p;
+    try {
+      p = fitsZip.plan(parseIds(req.body?.ids));
+    } catch (err: any) {
+      return res.status(err instanceof ZipRequestError ? 400 : 500).json({ success: false, error: err.message });
+    }
+    console.log(`[zip] ${p.entries.length} fitxers (${p.totalBytes} bytes), ${p.skipped.length} omesos`);
+    fitsZip.stream(p, res);
   });
 
   // Get all images with optional filters

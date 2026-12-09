@@ -20,6 +20,6 @@ services:
     # user: "1000:10"
     volumes:
       # Base de dades SQLite + miniatures (persistent)
-      - "${ASTRODB_DATA_DIR:-/volume1/docker/astrodb/data}:/app/.data"
+      - "${ASTRODB_DATA_DIR:-./.data}:/app/.data"
       # Carpeta de fotos FITS del NAS, només lectura
-      - "${NAS_PHOTOS_HOST_DIR:-/volume1/fotos}:/data/fotos:ro"
+      - "${NAS_PHOTOS_HOST_DIR:-/volume1/astrofotografia}:/data/fotos:ro"

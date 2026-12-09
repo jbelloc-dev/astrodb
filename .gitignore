@@ -7,3 +7,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Windows download markers
+*:Zone.Identifier

@@ -1,4 +1,4 @@
-import { FitsMetadata, SqlQueryResult, AstroStats } from '../types/fits';
+import { FitsMetadata, SqlQueryResult, AstroStats, DuplicateReport } from '../types/fits';
 import JSZip from 'jszip';
 
 const IDB_NAME = 'FitsAstroCatalogDB';
@@ -365,6 +365,40 @@ export class SqlStorage {
     } catch (err) {
       return true;
     }
+  }
+
+  /**
+   * List catalogue rows that share the same SHA-256 (server only).
+   */
+  public static async fetchDuplicates(): Promise<DuplicateReport> {
+    const res = await fetch('/api/duplicates');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || `Error ${res.status} consultant duplicats`);
+    return data as DuplicateReport;
+  }
+
+  /**
+   * Delete the chosen duplicate rows on the server, then drop them from this
+   * browser's IndexedDB so the startup resync does not try to re-upload them.
+   */
+  public static async resolveDuplicates(deleteIds: string[]): Promise<{ deleted: string[]; unique_index: boolean; duplicate_groups: number }> {
+    const res = await fetch('/api/duplicates/resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deleteIds })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || `Error ${res.status} eliminant duplicats`);
+
+    try {
+      const db = await this.getIdb();
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      for (const id of data.deleted as string[]) store.delete(id);
+    } catch (e) {
+      console.warn('IDB delete error:', e);
+    }
+    return data;
   }
 
   /**

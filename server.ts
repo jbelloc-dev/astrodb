@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import Database from 'better-sqlite3';
 import { createNasScanner } from './server/nasScanner';
+import { createDuplicateTools, HttpError } from './server/duplicates';
 import { createBasicAuth } from './server/auth';
 import { createSqlConsole } from './server/sqlConsole';
 
@@ -195,9 +196,18 @@ const upsertStmt = db.prepare(`
     notes=excluded.notes
 `);
 
+const findIdByHashStmt = db.prepare('SELECT id FROM fits_images WHERE file_hash = ? AND id != ? LIMIT 1');
+
+/**
+ * Upserts rows, skipping any whose file content (file_hash) is already
+ * catalogued under a different id. This keeps duplicates from coming back
+ * (e.g. through a browser's IndexedDB resync after a cleanup) and keeps
+ * inserts from failing once the UNIQUE index on file_hash exists.
+ */
 const insertManyTx = db.transaction((rows: any[]) => {
   let count = 0;
   for (const row of rows) {
+    if (row.file_hash && findIdByHashStmt.get(row.file_hash, row.id)) continue;
     upsertStmt.run(row);
     count++;
   }
@@ -250,6 +260,22 @@ const nasScanner = createNasScanner({
   toRow: toImageRow,
   saveRows: (rows) => insertManyTx(rows)
 });
+
+const duplicates = createDuplicateTools({
+  db,
+  resolveInsideRoot: (p) => nasScanner.resolveInsideRoot(p),
+  deleteThumbnailFile
+});
+
+// Enforce one row per file content when the catalogue is already clean.
+// If duplicates remain, keep running with the plain index; they can be
+// reviewed and removed from the "Duplicats" panel, which then creates it.
+{
+  const idx = duplicates.ensureUniqueIndex();
+  if (!idx.unique_index) {
+    console.warn(`[duplicats] ${idx.duplicate_groups} grups de fitxers duplicats per SHA-256; l'índex únic de file_hash no s'ha creat.`);
+  }
+}
 
 const sqlConsole = createSqlConsole({
   dbFilePath: DB_FILE_PATH,
@@ -433,10 +459,34 @@ async function startServer() {
       const rows = images.map(toImageRow);
 
       const inserted = insertManyTx(rows);
-      res.json({ success: true, count: inserted });
+      res.json({ success: true, count: inserted, skippedDuplicates: rows.length - inserted });
     } catch (err: any) {
       console.error('Error saving batch images:', err);
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // List catalogue rows that share the same SHA-256 (same FITS content)
+  app.get('/api/duplicates', (req: Request, res: Response) => {
+    try {
+      res.json({ success: true, ...duplicates.findDuplicates() });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Delete the chosen duplicate rows (never the NAS files). Refuses to remove
+  // the last row of any hash. Creates the UNIQUE index once none are left.
+  app.post('/api/duplicates/resolve', (req: Request, res: Response) => {
+    try {
+      const { deleteIds } = req.body || {};
+      if (!Array.isArray(deleteIds) || deleteIds.length === 0 || !deleteIds.every(i => typeof i === 'string')) {
+        return res.status(400).json({ success: false, error: 'Cal una llista deleteIds amb ids de text' });
+      }
+      res.json({ success: true, ...duplicates.resolveDuplicates(deleteIds) });
+    } catch (err: any) {
+      const status = err instanceof HttpError ? err.status : 500;
+      res.status(status).json({ success: false, error: err.message });
     }
   });
 

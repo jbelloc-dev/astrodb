@@ -30,6 +30,7 @@ import { FitsViewerModal } from './components/FitsViewerModal';
 import { SqlConsoleModal } from './components/SqlConsoleModal';
 import { ExportModal } from './components/ExportModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import { DuplicatesModal } from './components/DuplicatesModal';
 import { StatsDashboard } from './components/StatsDashboard';
 
 const DEFAULT_FILTERS: FitsFilterState = {
@@ -62,6 +63,7 @@ export default function App() {
   const [isSqlConsoleOpen, setIsSqlConsoleOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
+  const [isDuplicatesOpen, setIsDuplicatesOpen] = useState(false);
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
   const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
   const [selectedImage, setSelectedImage] = useState<FitsMetadata | null>(null);
@@ -493,6 +495,7 @@ export default function App() {
         onOpenSqlConsole={() => setIsSqlConsoleOpen(true)}
         onOpenExport={() => setIsExportOpen(true)}
         onOpenStats={() => setIsStatsOpen(true)}
+        onOpenDuplicates={() => setIsDuplicatesOpen(true)}
         isLoadingSamples={isLoadingSamples}
         searchQuery={filters.search}
         onSearchChange={(q) => setFilters(prev => ({ ...prev, search: q }))}
@@ -781,6 +784,17 @@ export default function App() {
         images={filteredImages}
         stats={filteredStats}
         isFiltered={isFiltered}
+      />
+
+      {/* Duplicate finder (same SHA-256) */}
+      <DuplicatesModal
+        isOpen={isDuplicatesOpen}
+        onClose={() => setIsDuplicatesOpen(false)}
+        onResolved={(deletedIds) => {
+          setSelectedIds(prev => prev.filter(id => !deletedIds.includes(id)));
+          if (selectedImage && deletedIds.includes(selectedImage.id)) setSelectedImage(null);
+          refreshData();
+        }}
       />
 
       {/* Delete Confirmation Modal */}

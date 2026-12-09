@@ -11,6 +11,9 @@ services:
       NAS_SCAN_INTERVAL_MIN: "${NAS_SCAN_INTERVAL_MIN:-0}"
       # Segons que un fitxer ha d'estar sense canvis abans d'importar-lo
       NAS_MIN_FILE_AGE_SEC: "${NAS_MIN_FILE_AGE_SEC:-120}"
+      # Accés amb contrasenya (quan s'hagi fusionat la PR de seguretat); buit = sense contrasenya
+      ASTRODB_USER: "${ASTRODB_USER:-astrodb}"
+      ASTRODB_PASSWORD: "${ASTRODB_PASSWORD:-}"
     # Si les carpetes del NAS no són llegibles/escrivibles per l'usuari 1000,
     # descomenta i posa l'UID:GID del teu usuari del NAS:
     # user: "1026:100"

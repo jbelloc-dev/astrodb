@@ -13,7 +13,8 @@ import {
   Telescope,
   CheckSquare,
   Square,
-  AlertCircle
+  AlertCircle,
+  FileArchive
 } from 'lucide-react';
 import { FitsMetadata, FitsFilterState, AstroStats } from './types/fits';
 import { FitsParser } from './utils/fitsParser';
@@ -31,6 +32,7 @@ import { SqlConsoleModal } from './components/SqlConsoleModal';
 import { ExportModal } from './components/ExportModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DuplicatesModal } from './components/DuplicatesModal';
+import { DownloadZipModal } from './components/DownloadZipModal';
 import { StatsDashboard } from './components/StatsDashboard';
 
 const DEFAULT_FILTERS: FitsFilterState = {
@@ -54,6 +56,8 @@ export default function App() {
   const [images, setImages] = useState<FitsMetadata[]>([]);
   const [filters, setFilters] = useState<FitsFilterState>(DEFAULT_FILTERS);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Snapshot of the selection being downloaded as a ZIP (null = modal closed)
+  const [zipIds, setZipIds] = useState<string[] | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [stats, setStats] = useState<AstroStats | null>(null);
   const [visibleCount, setVisibleCount] = useState(200);
@@ -599,6 +603,14 @@ export default function App() {
                     <span>CSV Seleccionades</span>
                   </button>
                   <button
+                    onClick={() => setZipIds([...selectedIds])}
+                    className="px-2.5 py-1 bg-[#0D1117] hover:bg-slate-800 text-slate-300 text-xs font-medium rounded border border-slate-700 transition flex items-center gap-1"
+                    title="Baixa els FITS originals del NAS en un ZIP (no s'esborra res del NAS)"
+                  >
+                    <FileArchive className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Baixar FITS ({selectedIds.length})</span>
+                  </button>
+                  <button
                     onClick={handleDeleteSelected}
                     className="px-2.5 py-1 bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 text-xs font-medium rounded border border-rose-800/60 transition flex items-center gap-1"
                   >
@@ -761,6 +773,13 @@ export default function App() {
         onDownloadPreview={handleDownloadPreview}
         onDownloadFits={handleDownloadFits}
         onDeleteImage={handleDeleteImage}
+      />
+
+      {/* Download originals as ZIP */}
+      <DownloadZipModal
+        isOpen={zipIds !== null}
+        ids={zipIds || []}
+        onClose={() => setZipIds(null)}
       />
 
       {/* SQL Console Modal */}

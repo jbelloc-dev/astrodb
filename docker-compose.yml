@@ -1,0 +1,21 @@
+services:
+  astrodb:
+    build: .
+    image: astrodb:latest
+    container_name: astrodb
+    restart: unless-stopped
+    ports:
+      - "${ASTRODB_PORT:-3000}:3000"
+    environment:
+      # Minuts entre escanejos automàtics del NAS (0 = només manual)
+      NAS_SCAN_INTERVAL_MIN: "${NAS_SCAN_INTERVAL_MIN:-0}"
+      # Segons que un fitxer ha d'estar sense canvis abans d'importar-lo
+      NAS_MIN_FILE_AGE_SEC: "${NAS_MIN_FILE_AGE_SEC:-120}"
+    # Si les carpetes del NAS no són llegibles/escrivibles per l'usuari 1000,
+    # descomenta i posa l'UID:GID del teu usuari del NAS:
+    # user: "1026:100"
+    volumes:
+      # Base de dades SQLite + miniatures (persistent)
+      - "${ASTRODB_DATA_DIR:-./.data}:/app/.data"
+      # Carpeta de fotos FITS del NAS, només lectura
+      - "${NAS_PHOTOS_HOST_DIR:-/volume1/fotos}:/data/fotos:ro"

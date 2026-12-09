@@ -141,3 +141,13 @@ export function distinctNames(images: FitsMetadata[], field: 'object_name' | 'fi
   }
   return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 }
+
+/** Frames per capture day ("YYYY-MM-DD", same day the date filter uses). */
+export function countCaptureDays(images: FitsMetadata[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const img of images) {
+    const day = obsDay(img.date_obs);
+    if (day) out.set(day, (out.get(day) || 0) + 1);
+  }
+  return out;
+}

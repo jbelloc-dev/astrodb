@@ -19,7 +19,7 @@ import {
 import { FitsMetadata, FitsFilterState, AstroStats } from './types/fits';
 import { FitsParser } from './utils/fitsParser';
 import { generateSampleAstroLibrary } from './utils/sampleData';
-import { DEFAULT_FILTERS, filterAndSortImages, distinctNames } from './utils/filterImages';
+import { DEFAULT_FILTERS, filterAndSortImages, distinctNames, countCaptureDays } from './utils/filterImages';
 import { SqlStorage } from './utils/sqlStorage';
 import { useDebouncedValue } from './utils/useDebouncedValue';
 
@@ -380,6 +380,7 @@ export default function App() {
   // Extract distinct objects & filters for dropdowns
   const availableObjects = useMemo(() => distinctNames(images, 'object_name', ['Desconegut']), [images]);
   const availableFilters = useMemo(() => distinctNames(images, 'filter_name'), [images]);
+  const captureDays = useMemo(() => countCaptureDays(images), [images]);
 
   // Selection helpers
   const handleToggleSelect = (id: string) => {
@@ -431,6 +432,7 @@ export default function App() {
             onResetFilters={() => setFilters(DEFAULT_FILTERS)}
             availableObjects={availableObjects}
             availableFilters={availableFilters}
+            captureDays={captureDays}
             isOpenMobile={isMobileFilterOpen}
             onCloseMobile={() => setIsMobileFilterOpen(false)}
             onCloseDesktop={() => setIsFilterSidebarOpen(false)}
@@ -447,6 +449,7 @@ export default function App() {
             onResetFilters={() => setFilters(DEFAULT_FILTERS)}
             availableObjects={availableObjects}
             availableFilters={availableFilters}
+            captureDays={captureDays}
             isOpenMobile={isMobileFilterOpen}
             onCloseMobile={() => setIsMobileFilterOpen(false)}
             totalFiltered={filteredImages.length}

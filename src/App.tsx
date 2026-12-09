@@ -91,11 +91,29 @@ export default function App() {
   useEffect(() => {
     async function initApp() {
       await SqlStorage.init();
-      await refreshData();
+      // Newest frames first, as soon as the first small page arrives; the
+      // rest of the catalogue and the stats follow in the background.
+      const statsPromise = SqlStorage.getStats();
+      const all = await SqlStorage.loadCatalogue(firstPage => {
+        setImages(firstPage);
+        setIsInitialLoading(false);
+      });
+      setImages(all);
       setIsInitialLoading(false);
+      const newStats = await statsPromise;
+      if (newStats) setStats(newStats);
     }
     initApp();
   }, []);
+
+  // The catalogue list comes without FITS headers: load them when a frame is opened.
+  const openViewer = async (img: FitsMetadata) => {
+    setSelectedImage(img);
+    if (img.headers_json !== undefined) return;
+    const [full] = await SqlStorage.withHeaders([img]);
+    setSelectedImage(cur => (cur && cur.id === img.id ? { ...cur, headers_json: full.headers_json } : cur));
+    setImages(prev => prev.map(p => (p.id === img.id ? { ...p, headers_json: full.headers_json } : p)));
+  };
 
   const refreshData = async () => {
     const fetched = await SqlStorage.fetchImages();
@@ -712,7 +730,7 @@ export default function App() {
               onToggleSelect={handleToggleSelect}
               onSelectAll={handleSelectAll}
               onClearSelection={handleClearSelection}
-              onOpenViewer={(img) => setSelectedImage(img)}
+              onOpenViewer={openViewer}
               onDeleteImage={handleDeleteImage}
               onDownloadPreview={handleDownloadPreview}
               onDownloadFits={handleDownloadFits}
@@ -727,7 +745,7 @@ export default function App() {
               onToggleSelect={handleToggleSelect}
               onSelectAll={handleSelectAll}
               onClearSelection={handleClearSelection}
-              onOpenViewer={(img) => setSelectedImage(img)}
+              onOpenViewer={openViewer}
               onDeleteImage={handleDeleteImage}
               onDownloadPreview={handleDownloadPreview}
               filters={filters}

@@ -14,11 +14,12 @@ services:
       # Accés amb contrasenya (quan s'hagi fusionat la PR de seguretat); buit = sense contrasenya
       ASTRODB_USER: "${ASTRODB_USER:-astrodb}"
       ASTRODB_PASSWORD: "${ASTRODB_PASSWORD:-}"
-    # Si les carpetes del NAS no són llegibles/escrivibles per l'usuari 1000,
-    # descomenta i posa l'UID:GID del teu usuari del NAS:
-    # user: "1026:100"
+    # La imatge corre amb l'UID 1000, que a UGOS (UGREEN) sol ser el primer usuari
+    # administrador. Si el teu usuari té un altre UID:GID (mira-ho amb `id` per SSH),
+    # descomenta i posa'l aquí:
+    # user: "1000:10"
     volumes:
       # Base de dades SQLite + miniatures (persistent)
-      - "${ASTRODB_DATA_DIR:-./.data}:/app/.data"
+      - "${ASTRODB_DATA_DIR:-/volume1/docker/astrodb/data}:/app/.data"
       # Carpeta de fotos FITS del NAS, només lectura
       - "${NAS_PHOTOS_HOST_DIR:-/volume1/fotos}:/data/fotos:ro"

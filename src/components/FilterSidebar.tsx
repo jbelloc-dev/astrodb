@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   SlidersHorizontal,
@@ -27,6 +27,43 @@ interface FilterSidebarProps {
   totalFiltered: number;
   totalAll: number;
 }
+
+/**
+ * Number box that lets you type freely ("-", "-1", an empty box) and only
+ * updates the filter once the text is a valid number. A plain controlled
+ * <input type="number"> turned "-" or an emptied box into 0 straight away,
+ * which made negative temperatures impossible to type.
+ */
+const NumberField: React.FC<{
+  value: number;
+  onCommit: (n: number) => void;
+  min?: number;
+  max?: number;
+  className?: string;
+  placeholder?: string;
+}> = ({ value, onCommit, min, max, className, placeholder }) => {
+  const [text, setText] = useState(String(value));
+  useEffect(() => {
+    setText(prev => (Number(prev.replace(',', '.')) === value && prev.trim() !== '' ? prev : String(value)));
+  }, [value]);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={text}
+      placeholder={placeholder}
+      className={className}
+      onChange={(e) => {
+        const t = e.target.value;
+        setText(t);
+        const n = Number(t.replace(',', '.'));
+        if (t.trim() === '' || !Number.isFinite(n)) return;
+        onCommit(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n)));
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+};
 
 export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   filters,
@@ -188,20 +225,16 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
           className="w-full accent-blue-500 h-1 bg-slate-700 rounded cursor-pointer"
         />
         <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min="0"
+          <NumberField
             value={filters.min_exposure}
-            onChange={(e) => handleTextChange('min_exposure', Math.max(0, Number(e.target.value)))}
+            onCommit={(n) => handleTextChange('min_exposure', n)} min={0}
             className="w-1/2 bg-[#0D1117] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center font-mono focus:outline-none focus:border-blue-500"
             placeholder="Min s"
           />
           <span className="text-slate-600">-</span>
-          <input
-            type="number"
-            min="0"
+          <NumberField
             value={filters.max_exposure}
-            onChange={(e) => handleTextChange('max_exposure', Math.max(0, Number(e.target.value)))}
+            onCommit={(n) => handleTextChange('max_exposure', n)} min={0}
             className="w-1/2 bg-[#0D1117] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center font-mono focus:outline-none focus:border-blue-500"
             placeholder="Max s"
           />
@@ -229,22 +262,16 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
           className="w-full accent-orange-500 h-1 bg-slate-700 rounded cursor-pointer"
         />
         <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min="-50"
-            max="50"
+          <NumberField
             value={filters.min_temp}
-            onChange={(e) => handleTextChange('min_temp', Number(e.target.value))}
+            onCommit={(n) => handleTextChange('min_temp', n)} min={-60} max={60}
             className="w-1/2 bg-[#0D1117] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center font-mono focus:outline-none focus:border-orange-500"
             placeholder="Min °C"
           />
           <span className="text-slate-600">-</span>
-          <input
-            type="number"
-            min="-50"
-            max="50"
+          <NumberField
             value={filters.max_temp}
-            onChange={(e) => handleTextChange('max_temp', Number(e.target.value))}
+            onCommit={(n) => handleTextChange('max_temp', n)} min={-60} max={60}
             className="w-1/2 bg-[#0D1117] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center font-mono focus:outline-none focus:border-orange-500"
             placeholder="Max °C"
           />
@@ -263,22 +290,16 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min="0"
-            max="360"
+          <NumberField
             value={filters.min_angle}
-            onChange={(e) => handleTextChange('min_angle', Math.max(0, Math.min(360, Number(e.target.value))))}
+            onCommit={(n) => handleTextChange('min_angle', n)} min={0} max={360}
             className="w-1/2 bg-[#0D1117] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center font-mono focus:outline-none focus:border-blue-500"
             placeholder="Min °"
           />
           <span className="text-slate-600">-</span>
-          <input
-            type="number"
-            min="0"
-            max="360"
+          <NumberField
             value={filters.max_angle}
-            onChange={(e) => handleTextChange('max_angle', Math.max(0, Math.min(360, Number(e.target.value))))}
+            onCommit={(n) => handleTextChange('max_angle', n)} min={0} max={360}
             className="w-1/2 bg-[#0D1117] border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center font-mono focus:outline-none focus:border-blue-500"
             placeholder="Max °"
           />

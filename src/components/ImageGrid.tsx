@@ -1,3 +1,4 @@
+import { smallThumbUrl } from '../utils/thumbUrl';
 import React from 'react';
 import { 
   Eye, 
@@ -97,7 +98,7 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
               onClick={() => onOpenViewer(img)}
             >
               <img
-                src={img.thumbnail_url}
+                src={smallThumbUrl(img.thumbnail_url)}
                 alt={img.object_name}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 loading="lazy"

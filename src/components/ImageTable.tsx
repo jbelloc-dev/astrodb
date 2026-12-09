@@ -1,3 +1,4 @@
+import { smallThumbUrl } from '../utils/thumbUrl';
 import React from 'react';
 import { 
   Eye, 
@@ -197,7 +198,7 @@ export const ImageTable: React.FC<ImageTableProps> = ({
                   <td className="p-2">
                     <div className="w-12 h-12 rounded bg-[#0D1117] border border-slate-700 overflow-hidden">
                       <img
-                        src={img.thumbnail_url}
+                        src={smallThumbUrl(img.thumbnail_url)}
                         alt={img.object_name}
                         className="w-full h-full object-cover"
                         loading="lazy"

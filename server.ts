@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import compression from 'compression';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -9,6 +10,7 @@ import { createDuplicateTools, HttpError } from './server/duplicates';
 import { createBasicAuth } from './server/auth';
 import { createSqlConsole } from './server/sqlConsole';
 import { createFitsZip, parseIds, ZipRequestError } from './server/fitsZip';
+import { createSmallThumbs } from './server/smallThumbs';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -18,6 +20,7 @@ for (const dir of [DATA_DIR, THUMBS_DIR]) {
   }
 }
 const DB_FILE_PATH = path.join(DATA_DIR, 'fits_catalog.sqlite');
+const smallThumbs = createSmallThumbs(THUMBS_DIR);
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS fits_images (
@@ -61,6 +64,12 @@ CREATE INDEX IF NOT EXISTS idx_exposure ON fits_images(exposure_time);
 CREATE INDEX IF NOT EXISTS idx_hash ON fits_images(file_hash);
 CREATE INDEX IF NOT EXISTS idx_path ON fits_images(file_path);
 `;
+
+// Every column except headers_json: what the catalogue list needs.
+const LIST_COLUMNS = `id, file_name, file_path, file_size, file_hash, object_name, object_category,
+  image_type, exposure_time, sensor_temp, rotation_angle, date_obs, filter_name, telescope, camera,
+  focal_length, gain, bayer_pattern, ra, dec, airmass, width, height, bitpix, thumbnail_url,
+  created_at, custom_tags, notes`;
 
 /**
  * NOTE ON ARCHITECTURE (read this before touching the DB layer again):
@@ -151,6 +160,7 @@ function deleteThumbnailFile(thumbnailUrl: string | null | undefined) {
   try {
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   } catch (_) {}
+  smallThumbs.remove(fileName);
 }
 
 // --- Prepared statements -------------------------------------------------
@@ -299,9 +309,17 @@ async function startServer() {
   }
   app.use(auth.middleware);
 
+  // gzip text responses (the catalogue JSON shrinks ~8x). Binary downloads
+  // (FITS, ZIP, JPEG) are left alone: they don't compress and must stream.
+  app.use(compression({
+    filter: (req, res) => /json|text|javascript|svg/i.test(String(res.getHeader('Content-Type') || ''))
+  }));
+
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
+  // Small (~400 px) copies for the grid/table, generated on first request
+  app.get('/thumbnails/sm/:file', smallThumbs.middleware);
   // Serve generated thumbnail files directly (cheap static files, not DB blobs)
   app.use('/thumbnails', express.static(THUMBS_DIR, { maxAge: '30d', immutable: true }));
 
@@ -395,10 +413,16 @@ async function startServer() {
         min_temp,
         max_temp,
         limit = '50000',
-        offset = '0'
+        offset = '0',
+        include_headers
       } = req.query;
 
-      let query = 'SELECT * FROM fits_images WHERE 1=1';
+      // The full FITS header (headers_json, several KB per frame) is by far the
+      // biggest column and only the viewer and the JSON export need it, so the
+      // list leaves it out unless asked; GET /api/images/:id and
+      // POST /api/images/details return it for the frames that need it.
+      const columns = /^(1|true)$/i.test(String(include_headers || '')) ? '*' : LIST_COLUMNS;
+      let query = `SELECT ${columns} FROM fits_images WHERE 1=1`;
       const params: any[] = [];
 
       if (search && typeof search === 'string' && search.trim()) {
@@ -446,6 +470,29 @@ async function startServer() {
       res.json({ success: true, count: rows.length, total: totalRow?.total || 0, images: rows });
     } catch (err: any) {
       console.error('Error fetching images:', err);
+      res.status(500).json({ success: false, error: err.message, images: [] });
+    }
+  });
+
+  // One frame with its full FITS header (for the viewer)
+  app.get('/api/images/:id', (req: Request, res: Response) => {
+    try {
+      const row = db.prepare('SELECT * FROM fits_images WHERE id = ?').get(req.params.id);
+      if (!row) return res.status(404).json({ success: false, error: 'Imatge no trobada' });
+      res.json({ success: true, image: row });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Several frames with their full FITS headers (for the JSON export)
+  app.post('/api/images/details', (req: Request, res: Response) => {
+    try {
+      const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.filter((x: any) => typeof x === 'string') : [];
+      const stmt = db.prepare('SELECT * FROM fits_images WHERE id = ?');
+      const images = ids.map(id => stmt.get(id)).filter(Boolean);
+      res.json({ success: true, images });
+    } catch (err: any) {
       res.status(500).json({ success: false, error: err.message, images: [] });
     }
   });
@@ -542,11 +589,13 @@ async function startServer() {
     try {
       db.prepare('DELETE FROM fits_images').run();
       // Wipe all thumbnail files too, rather than leaking them on disk forever
-      try {
-        for (const f of fs.readdirSync(THUMBS_DIR)) {
-          fs.unlinkSync(path.join(THUMBS_DIR, f));
-        }
-      } catch (_) {}
+      for (const dir of [THUMBS_DIR, smallThumbs.smallDir]) {
+        try {
+          for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (f.isFile()) fs.unlinkSync(path.join(dir, f.name));
+          }
+        } catch (_) {}
+      }
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -657,6 +706,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    // Vite's /assets files carry a content hash in their name: cache them for good
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1y', immutable: true }));
     app.use(express.static(distPath));
     app.get('*', (req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));

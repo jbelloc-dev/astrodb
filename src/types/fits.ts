@@ -31,7 +31,9 @@ export interface FitsMetadata {
   height: number;
   bitpix: number;
   thumbnail_url: string; // Data URL for low-resolution preview
-  headers_json: Record<string, any>;
+  // Left out of the catalogue list (it is several KB per frame); the viewer
+  // and the JSON export load it on demand (SqlStorage.fetchImageDetails).
+  headers_json?: Record<string, any>;
   headers_cards?: FitsHeaderCard[];
   custom_tags?: string;
   notes?: string;

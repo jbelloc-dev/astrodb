@@ -76,64 +76,180 @@ export class SqlStorage {
     });
   }
 
+  /**
+   * Opens IndexedDB. Deliberately does no network work any more: it used to
+   * download the whole catalogue (with every FITS header) just to mirror it
+   * into IndexedDB, and fetchImages then downloaded it all again, which is
+   * what made the first photos take about a minute to appear on the NAS.
+   */
   public static async init(): Promise<void> {
     if (this.isInitialized) return;
     try {
       await this.getIdb();
       this.isInitialized = true;
-
-      // Check backend server and perform two-way synchronization
-      try {
-        const healthRes = await fetch('/api/health');
-        if (healthRes.ok) {
-          // Read local IDB items
-          const db = await this.getIdb();
-          const tx = db.transaction(IDB_STORE, 'readonly');
-          const store = tx.objectStore(IDB_STORE);
-          const localItems: FitsMetadata[] = await new Promise((resolve) => {
-            const req = store.getAll();
-            req.onsuccess = () => resolve(req.result || []);
-            req.onerror = () => resolve([]);
-          });
-
-          // Fetch backend images
-          const apiRes = await fetch('/api/images?limit=50000');
-          if (apiRes.ok) {
-            const data = await apiRes.json();
-            const serverImages: FitsMetadata[] = Array.isArray(data.images) ? data.images : [];
-            const serverIdSet = new Set(serverImages.map(s => s.id));
-
-            // Sync missing local items to backend SQLite
-            const missingOnServer = localItems.filter(item => !serverIdSet.has(item.id));
-            if (missingOnServer.length > 0) {
-              // Fire-and-forget is fine here: it doesn't block app startup,
-              // but still goes through saveImagesBatch's bounded concurrency
-              // instead of blasting every chunk at once.
-              this.saveImagesBatch(missingOnServer).catch(() => {});
-            }
-
-            // Sync missing server items to local IndexedDB
-            const localIdSet = new Set(localItems.map(l => l.id));
-            const missingOnLocal = serverImages.filter(item => !localIdSet.has(item.id));
-            if (missingOnLocal.length > 0) {
-              const writeTx = db.transaction(IDB_STORE, 'readwrite');
-              const writeStore = writeTx.objectStore(IDB_STORE);
-              missingOnLocal.forEach(img => {
-                const cleanImg = {
-                  ...img,
-                  headers_json: typeof img.headers_json === 'string' ? JSON.parse(img.headers_json || '{}') : (img.headers_json || {})
-                };
-                writeStore.put(cleanImg);
-              });
-            }
-          }
-        }
-      } catch (syncErr) {
-        console.warn('Backend sync during init skipped:', syncErr);
-      }
     } catch (err) {
       console.warn('Storage initialization fallback:', err);
     }
+  }
+
+  /** Every row kept in this browser's IndexedDB. */
+  private static async readLocalItems(): Promise<FitsMetadata[]> {
+    try {
+      const db = await this.getIdb();
+      const store = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE);
+      return await new Promise(resolve => {
+        const req = store.getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => resolve([]);
+      });
+    } catch (idbErr) {
+      console.warn('Local IndexedDB fetch warning:', idbErr);
+      return [];
+    }
+  }
+
+  private static parseServerRow(img: any): FitsMetadata {
+    if (typeof img.headers_json === 'string') {
+      try {
+        return { ...img, headers_json: JSON.parse(img.headers_json || '{}') };
+      } catch {
+        return { ...img, headers_json: {} };
+      }
+    }
+    return img;
+  }
+
+  /** One page of the server catalogue (without FITS headers), or null if the server is unreachable. */
+  private static async fetchServerPage(
+    params: Record<string, any> = {},
+    limit?: number,
+    offset?: number
+  ): Promise<FitsMetadata[] | null> {
+    try {
+      const queryParams = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') queryParams.append(k, String(v));
+      });
+      if (limit !== undefined) queryParams.set('limit', String(limit));
+      if (offset !== undefined) queryParams.set('offset', String(offset));
+      const res = await fetch(`/api/images?${queryParams.toString()}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.images)) return null;
+      return data.images.map((img: any) => this.parseServerRow(img));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Merge server rows with this browser's IndexedDB rows by id (never lose an
+   * image that only exists locally). The server row never carries the
+   * original file bytes (only IndexedDB does — see saveImagesBatch), so when
+   * both share an id the local rawBlob is grafted onto the server row,
+   * otherwise "Baixar FITS" would fall back to metadata JSON after a reload.
+   */
+  private static mergeWithLocal(serverItems: FitsMetadata[], localItems: FitsMetadata[]): FitsMetadata[] {
+    const localById = new Map(localItems.map(item => [item.id, item]));
+    const combinedMap = new Map<string, FitsMetadata>();
+    for (const item of serverItems) {
+      const local = localById.get(item.id);
+      combinedMap.set(item.id, local?.rawBlob ? { ...item, rawBlob: local.rawBlob } : item);
+    }
+    for (const item of localItems) {
+      if (!combinedMap.has(item.id)) combinedMap.set(item.id, item);
+    }
+    const time = (d: string) => new Date(d || 0).getTime() || 0;
+    return Array.from(combinedMap.values()).sort((a, b) => time(b.date_obs) - time(a.date_obs));
+  }
+
+  private static reconciled = false;
+
+  /**
+   * Once per session, after the full server list is known:
+   *  - upload frames that only exist in this browser (imported from a local
+   *    folder while the server was unreachable);
+   *  - drop IndexedDB rows that are mere copies of server rows (no original
+   *    file attached). Earlier versions mirrored the whole NAS catalogue here,
+   *    and reading thousands of those rows back slowed every start-up. Rows
+   *    holding an original FITS (rawBlob) are always kept.
+   */
+  private static reconcileWithServer(serverItems: FitsMetadata[], localItems: FitsMetadata[]): void {
+    if (this.reconciled) return;
+    this.reconciled = true;
+    const serverIds = new Set(serverItems.map(s => s.id));
+
+    const missingOnServer = localItems.filter(item => !serverIds.has(item.id));
+    if (missingOnServer.length > 0) {
+      this.saveImagesBatch(missingOnServer).catch(() => {});
+    }
+
+    const mirrors = localItems.filter(item => serverIds.has(item.id) && !item.rawBlob);
+    if (mirrors.length > 0) {
+      this.getIdb().then(db => {
+        const store = db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE);
+        for (const item of mirrors) store.delete(item.id);
+      }).catch(err => console.warn('IDB cleanup skipped:', err));
+    }
+  }
+
+  /**
+   * Start-up load. Shows the newest frames as soon as the first small page
+   * arrives (onFirstPage), then loads the rest of the catalogue in one more
+   * request and merges it with this browser's local rows.
+   */
+  public static async loadCatalogue(
+    onFirstPage: (images: FitsMetadata[]) => void,
+    firstPageSize = 120
+  ): Promise<FitsMetadata[]> {
+    const localPromise = this.readLocalItems();
+    const first = await this.fetchServerPage({}, firstPageSize, 0);
+    if (!first) return this.fetchImages();
+    if (first.length > 0) onFirstPage(first);
+
+    let serverItems = first;
+    if (first.length >= firstPageSize) {
+      const rest = await this.fetchServerPage({}, 10_000_000, firstPageSize);
+      if (!rest) return this.fetchImages();
+      serverItems = first.concat(rest);
+    }
+    const localItems = await localPromise;
+    this.reconcileWithServer(serverItems, localItems);
+    return this.mergeWithLocal(serverItems, localItems);
+  }
+
+  /**
+   * Full FITS headers for these frames (the list leaves them out). Rows that
+   * only exist in IndexedDB already carry theirs.
+   */
+  public static async fetchImageDetails(ids: string[]): Promise<Map<string, FitsMetadata>> {
+    const out = new Map<string, FitsMetadata>();
+    if (ids.length === 0) return out;
+    try {
+      const res = await fetch('/api/images/details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        for (const img of data.images || []) out.set(img.id, this.parseServerRow(img));
+      }
+    } catch (err) {
+      console.warn('Could not load FITS headers from server:', err);
+    }
+    return out;
+  }
+
+  /** Fill in headers_json for any of these frames that came from the light list. */
+  public static async withHeaders(images: FitsMetadata[]): Promise<FitsMetadata[]> {
+    const missing = images.filter(img => img.headers_json === undefined).map(img => img.id);
+    if (missing.length === 0) return images;
+    const details = await this.fetchImageDetails(missing);
+    return images.map(img => {
+      if (img.headers_json !== undefined) return img;
+      return { ...img, headers_json: details.get(img.id)?.headers_json || {} };
+    });
   }
 
   /**
@@ -272,77 +388,18 @@ export class SqlStorage {
   }
 
   /**
-   * Fetch all images with optional filters from SQLite Server or fallback to IndexedDB
+   * Fetch all images (without FITS headers) from the server, merged with this
+   * browser's IndexedDB rows; falls back to IndexedDB alone when offline.
    */
   public static async fetchImages(params: Record<string, any> = {}): Promise<FitsMetadata[]> {
-    // 1. Fetch from Local IndexedDB first (guaranteed, fast local storage)
-    let localItems: FitsMetadata[] = [];
-    try {
-      const db = await this.getIdb();
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const store = tx.objectStore(IDB_STORE);
-      const request = store.getAll();
-
-      localItems = await new Promise((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result || []);
-        request.onerror = () => resolve([]);
-      });
-    } catch (idbErr) {
-      console.warn('Local IndexedDB fetch warning:', idbErr);
+    const [localItems, serverItems] = await Promise.all([
+      this.readLocalItems(),
+      this.fetchServerPage(params, params.limit ?? 10_000_000)
+    ]);
+    if (serverItems && Object.keys(params).length === 0) {
+      this.reconcileWithServer(serverItems, localItems);
     }
-
-    // 2. Fetch from Backend SQLite API if available
-    let serverItems: FitsMetadata[] = [];
-    try {
-      const queryParams = new URLSearchParams();
-      Object.entries(params).forEach(([k, v]) => {
-        if (v !== undefined && v !== null && v !== '') {
-          queryParams.append(k, String(v));
-        }
-      });
-
-      const res = await fetch(`/api/images?${queryParams.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.images)) {
-          serverItems = data.images.map((img: any) => ({
-            ...img,
-            headers_json: typeof img.headers_json === 'string' ? JSON.parse(img.headers_json || '{}') : (img.headers_json || {})
-          }));
-        }
-      }
-    } catch (apiErr) {
-      // Backend offline or starting up
-    }
-
-    // 3. Merge both collections by ID (never lose any uploaded image).
-    // The server row never carries the original file bytes (only IndexedDB
-    // does — see saveImagesBatch), so when a server row and a local row
-    // share an id, keep the local rawBlob grafted onto the server row
-    // instead of losing it, or "Baixar FITS" would fall back to metadata
-    // JSON again for every image after the very first page reload.
-    const localById = new Map(localItems.map(item => [item.id, item]));
-
-    const combinedMap = new Map<string, FitsMetadata>();
-    for (const item of serverItems) {
-      const local = localById.get(item.id);
-      combinedMap.set(item.id, local?.rawBlob ? { ...item, rawBlob: local.rawBlob } : item);
-    }
-    for (const item of localItems) {
-      if (!combinedMap.has(item.id)) {
-        combinedMap.set(item.id, item);
-      }
-    }
-
-    const allImages = Array.from(combinedMap.values());
-
-    // Sync any local images that were missing on the server back to backend
-    if (localItems.length > 0 && serverItems.length === 0) {
-      this.saveImagesBatch(localItems).catch(() => {});
-    }
-
-    // Sort by date_obs descending
-    return allImages.sort((a, b) => new Date(b.date_obs || 0).getTime() - new Date(a.date_obs || 0).getTime());
+    return this.mergeWithLocal(serverItems || [], localItems);
   }
 
   /**
@@ -626,8 +683,9 @@ export class SqlStorage {
   /**
    * Export to JSON
    */
-  public static exportToJson(images: FitsMetadata[], fileName = 'fits_catalog.json'): void {
-    const jsonStr = JSON.stringify(images, null, 2);
+  public static async exportToJson(images: FitsMetadata[], fileName = 'fits_catalog.json'): Promise<void> {
+    const full = await this.withHeaders(images);
+    const jsonStr = JSON.stringify(full.map(({ rawBlob, pixelData, ...rest }) => rest), null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     this.downloadBlob(blob, fileName);
   }

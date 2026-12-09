@@ -14,7 +14,8 @@ import {
   Search,
   Filter,
   RotateCcw,
-  BarChart3
+  BarChart3,
+  Copy
 } from 'lucide-react';
 import { AstroStats } from '../types/fits';
 
@@ -32,6 +33,7 @@ interface HeaderProps {
   onOpenSqlConsole: () => void;
   onOpenExport: () => void;
   onOpenStats: () => void;
+  onOpenDuplicates: () => void;
   isLoadingSamples: boolean;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
@@ -51,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSqlConsole,
   onOpenExport,
   onOpenStats,
+  onOpenDuplicates,
   isLoadingSamples,
   searchQuery = '',
   onSearchChange
@@ -153,6 +156,18 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
               <span>Estadístiques</span>
+            </button>
+
+            {/* Duplicate finder (same SHA-256) */}
+            <button
+              id="btn-open-duplicates"
+              onClick={onOpenDuplicates}
+              disabled={totalImagesCount === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-md transition active:scale-95 disabled:opacity-40"
+              title="Busca fitxers duplicats al catàleg (mateix SHA-256)"
+            >
+              <Copy className="w-3.5 h-3.5 text-amber-400" />
+              <span>Duplicats</span>
             </button>
 
             {/* Export CSV / DB */}

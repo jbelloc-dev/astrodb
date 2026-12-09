@@ -96,3 +96,31 @@ export type StretchAlgorithm =
   | 'log'
   | 'sqrt'
   | 'minmax';
+
+export interface DuplicateImage {
+  id: string;
+  file_name: string;
+  file_path: string;
+  file_size: number;
+  object_name: string;
+  image_type: string;
+  filter_name: string;
+  date_obs: string;
+  created_at: string;
+  thumbnail_url: string;
+  on_nas: boolean;
+}
+
+export interface DuplicateGroup {
+  file_hash: string;
+  count: number;
+  suggested_keep_id: string;
+  images: DuplicateImage[];
+}
+
+export interface DuplicateReport {
+  groups: DuplicateGroup[];
+  total_groups: number;
+  redundant_rows: number;
+  unique_index: boolean;
+}

@@ -11,6 +11,7 @@ import { createBasicAuth } from './server/auth';
 import { createSqlConsole } from './server/sqlConsole';
 import { createFitsZip, parseIds, ZipRequestError } from './server/fitsZip';
 import { createSmallThumbs } from './server/smallThumbs';
+import { createProjects } from './server/projects';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -309,6 +310,12 @@ const duplicates = createDuplicateTools({
 }
 
 const fitsZip = createFitsZip({ db, root: nasScanner.root });
+
+const projects = createProjects({ db });
+{
+  const problem = projects.storageProblem();
+  console.log(problem ? `[projectes] No es podran desar definitius: ${problem}` : `[projectes] Definitius a ${projects.root}`);
+}
 
 const sqlConsole = createSqlConsole({
   dbFilePath: DB_FILE_PATH,
@@ -622,6 +629,9 @@ async function startServer() {
       res.status(500).json({ success: false, error: err.message });
     }
   });
+
+  // Projects: processing status, versions and final files
+  projects.registerRoutes(app);
 
   // SQL Explorer console. Read-only unless ASTRODB_SQL_ALLOW_WRITE=true.
   app.get('/api/sql/info', (req: Request, res: Response) => {

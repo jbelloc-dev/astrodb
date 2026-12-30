@@ -1,3 +1,4 @@
+import { objectKey } from './objectKey';
 import { FitsMetadata, FitsFilterState } from '../types/fits';
 
 /**
@@ -76,7 +77,7 @@ export function filterAndSortImages(images: FitsMetadata[], f: FitsFilterState):
   const term = f.search.trim().toLowerCase();
   const type = f.image_type === 'ALL' ? '' : normName(f.image_type);
   const optic = f.filter_name === 'ALL' ? '' : normName(f.filter_name);
-  const object = f.object_name === 'ALL' ? '' : normName(f.object_name);
+  const object = f.object_name === 'ALL' ? '' : objectKey(f.object_name);
   const expActive = f.min_exposure !== d.min_exposure || f.max_exposure !== d.max_exposure;
   const tempActive = f.min_temp !== d.min_temp || f.max_temp !== d.max_temp;
   const angleActive = f.min_angle !== d.min_angle || f.max_angle !== d.max_angle;
@@ -93,7 +94,7 @@ export function filterAndSortImages(images: FitsMetadata[], f: FitsFilterState):
     }
     if (type && normName(img.image_type) !== type) return false;
     if (optic && normName(img.filter_name) !== optic) return false;
-    if (object && normName(img.object_name) !== object) return false;
+    if (object && objectKey(img.object_name) !== object) return false;
     if (!inRange(toNumber(img.exposure_time), f.min_exposure, f.max_exposure, expActive)) return false;
     if (!inRange(toNumber(img.sensor_temp), f.min_temp, f.max_temp, tempActive)) return false;
     if (!angleInRange(toNumber(img.rotation_angle), f.min_angle, f.max_angle, angleActive)) return false;
@@ -131,11 +132,13 @@ export function filterAndSortImages(images: FitsMetadata[], f: FitsFilterState):
 /** Dropdown values: one entry per name, ignoring case and stray spaces. */
 export function distinctNames(images: FitsMetadata[], field: 'object_name' | 'filter_name', exclude: string[] = []): string[] {
   const byKey = new Map<string, string>();
-  const skip = new Set(exclude.map(normName));
+  // Objects are grouped as in Projects: "M 33" and "M33" are the same one.
+  const toKey = field === 'object_name' ? objectKey : normName;
+  const skip = new Set(exclude.map(toKey));
   for (const img of images) {
     const raw = String(img[field] ?? '').trim();
     if (!raw) continue;
-    const k = normName(raw);
+    const k = toKey(raw);
     if (skip.has(k) || byKey.has(k)) continue;
     byKey.set(k, raw);
   }

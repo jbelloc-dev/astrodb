@@ -1,4 +1,5 @@
 import { objectKey } from './objectKey';
+import { originOf } from './origin';
 import { FitsMetadata, FitsFilterState } from '../types/fits';
 
 /**
@@ -18,6 +19,7 @@ export const DEFAULT_FILTERS: FitsFilterState = {
   image_type: 'ALL',
   filter_name: 'ALL',
   object_name: 'ALL',
+  origin: 'ALL',
   min_exposure: 0,
   max_exposure: 3600,
   min_temp: -30,
@@ -94,6 +96,7 @@ export function filterAndSortImages(images: FitsMetadata[], f: FitsFilterState):
     }
     if (type && normName(img.image_type) !== type) return false;
     if (optic && normName(img.filter_name) !== optic) return false;
+    if (f.origin !== 'ALL' && originOf(img) !== f.origin) return false;
     if (object && objectKey(img.object_name) !== object) return false;
     if (!inRange(toNumber(img.exposure_time), f.min_exposure, f.max_exposure, expActive)) return false;
     if (!inRange(toNumber(img.sensor_temp), f.min_temp, f.max_temp, tempActive)) return false;

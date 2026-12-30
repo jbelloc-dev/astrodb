@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, Download, FileImage, History,
+  AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Circle, Download, FileImage, Folder, History,
   Images, Loader2, Play, Plus, RefreshCw, Search, Sparkles, Trash2, Upload, X
 } from 'lucide-react';
 import { formatBytes } from './DownloadZipModal';
+import { ORIGIN_LABEL } from '../utils/origin';
+import type { Origin } from '../utils/origin';
 
 type Status = 'pendent' | 'en_proces' | 'processat' | 'lights_nous';
 
@@ -14,7 +16,7 @@ interface Version {
   lights: number | null; files: ProjectFile[];
 }
 interface Project {
-  id: number; name: string; status: Status; lights: number; seconds: number;
+  id: number; name: string; origin: Origin; status: Status; lights: number; seconds: number;
   new_lights: number; new_seconds: number; first_date: string | null; last_date: string | null; days: number;
   filters: { name: string; count: number; seconds: number }[];
   objects: { key: string; name: string; count: number }[];
@@ -185,7 +187,7 @@ const ProjectDetail: React.FC<{
   others: Project[];
   storageProblem: string | null;
   reload: () => Promise<void>;
-  onShowLights: (objectName: string) => void;
+  onShowLights: (objectName: string, origin: Origin) => void;
 }> = ({ project, others, storageProblem, reload, onShowLights }) => {
   const [form, setForm] = useState<FormMode | null>(null);
   const [mergeInto, setMergeInto] = useState('');
@@ -226,7 +228,7 @@ const ProjectDetail: React.FC<{
             <History className="w-3.5 h-3.5" /> Afegir processat antic
           </button>
           {project.objects.map(o => (
-            <button key={o.key} className={secondary} onClick={() => onShowLights(o.name)}>
+            <button key={o.key} className={secondary} onClick={() => onShowLights(o.name, project.origin)}>
               <Images className="w-3.5 h-3.5" /> Veure lights{project.objects.length > 1 ? ` de ${o.name}` : ''}
             </button>
           ))}
@@ -316,9 +318,11 @@ const ProjectDetail: React.FC<{
   );
 };
 
-export const ProjectsView: React.FC<{ onShowLights: (objectName: string) => void }> = ({ onShowLights }) => {
+export const ProjectsView: React.FC<{ onShowLights: (objectName: string, origin: Origin) => void }> = ({ onShowLights }) => {
   const [data, setData] = useState<Listing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Trevinca is the main list; everything else lives in its own folder.
+  const [origin, setOrigin] = useState<Origin>('trevinca');
   const [filter, setFilter] = useState<Status | null>(null);
   const [search, setSearch] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
@@ -332,18 +336,24 @@ export const ProjectsView: React.FC<{ onShowLights: (objectName: string) => void
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const projects = data?.projects || [];
-  const visible = useMemo(() => {
+  const all = data?.projects;
+  const projects = useMemo(() => (all || []).filter(p => p.origin === origin), [all, origin]);
+  const go = (o: Origin) => { setOrigin(o); setOpenId(null); setFilter(null); setNewName(null); };
+  const matches = useMemo(() => {
     const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '');
     const q = norm(search);
-    return projects.filter(p => (!filter || p.status === filter || p.id === openId) &&
-      (!q || norm(p.name).includes(q) || p.objects.some(o => norm(o.name).includes(q))));
-  }, [projects, filter, search, openId]);
+    return (p: Project) => !q || norm(p.name).includes(q) || p.objects.some(o => norm(o.name).includes(q));
+  }, [search]);
+  const visible = useMemo(
+    () => projects.filter(p => (!filter || p.status === filter || p.id === openId) && matches(p)),
+    [projects, filter, openId, matches]
+  );
+  const elsewhere = (all || []).filter(p => p.origin === 'altres' && matches(p)).length;
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const { id } = await api('/api/projects', 'POST', { name: newName });
+      const { id } = await api('/api/projects', 'POST', { name: newName, origin });
       setNewName(null); setFilter(null); setSearch('');
       await load();
       setOpenId(id);
@@ -352,6 +362,12 @@ export const ProjectsView: React.FC<{ onShowLights: (objectName: string) => void
 
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 space-y-4">
+      {origin === 'altres' && (
+        <div className="flex items-center gap-3">
+          <button className={secondary} onClick={() => go('trevinca')}><ArrowLeft className="w-3.5 h-3.5" /> Trevinca</button>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-white"><Folder className="w-4 h-4 text-slate-400" /> {ORIGIN_LABEL.altres}</h2>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {ORDER.map(s => {
           const { label, icon: Icon } = STATUS[s];
@@ -426,6 +442,15 @@ export const ProjectsView: React.FC<{ onShowLights: (objectName: string) => void
             );
           })}
         </ul>
+      )}
+      {origin === 'trevinca' && elsewhere > 0 && (
+        <button onClick={() => go('altres')}
+          className="w-full px-4 py-3 flex items-center gap-3 text-left bg-[#161B22] hover:bg-slate-800/60 border border-slate-700/60 rounded-lg transition">
+          <Folder className="w-4 h-4 text-slate-400" />
+          <span className="text-sm font-semibold text-white">{ORIGIN_LABEL.altres}</span>
+          <span className="text-xs text-slate-400">{plural(elsewhere, 'projecte', 'projectes')}{search.trim() && ' amb aquest nom'}</span>
+          <ChevronRight className="w-4 h-4 text-slate-500 ml-auto" />
+        </button>
       )}
       {!!data?.unidentified_lights && (
         <p className="text-xs text-slate-400">{plural(data.unidentified_lights, 'light no té', 'lights no tenen')} nom d'objecte i no surten a cap projecte.</p>

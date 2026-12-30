@@ -192,6 +192,21 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
         </select>
       </div>
 
+      {/* Own telescope at Trevinca or any other */}
+      <div className="space-y-1.5">
+        <label htmlFor="filter-origin-select" className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Origen</label>
+        <select
+          id="filter-origin-select"
+          value={filters.origin}
+          onChange={(e) => handleTextChange('origin', e.target.value)}
+          className="w-full bg-[#0D1117] border border-slate-700 focus:border-blue-500 rounded-md px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none"
+        >
+          <option value="ALL">Tots els telescopis</option>
+          <option value="trevinca">Trevinca</option>
+          <option value="altres">iTelescope i altres</option>
+        </select>
+      </div>
+
       {/* Filter Type (Ha, OIII, SII, RGB...) */}
       <div className="space-y-1.5">
         <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5 uppercase tracking-wider">

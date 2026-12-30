@@ -7,16 +7,17 @@ import { Readable } from 'node:stream';
 import Database from 'better-sqlite3';
 import { createProjects } from '../server/projects';
 import { objectKey } from '../src/utils/objectKey';
+import { originOf } from '../src/utils/origin';
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astrodb-'));
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE fits_images (id TEXT PRIMARY KEY, file_hash TEXT, file_name TEXT, object_name TEXT,
-    image_type TEXT, filter_name TEXT, exposure_time REAL, date_obs TEXT)`);
+    image_type TEXT, filter_name TEXT, exposure_time REAL, date_obs TEXT, telescope TEXT, file_path TEXT)`);
   let n = 0;
-  const light = (object: string, date: string | null, type = 'LIGHT') => {
+  const light = (object: string, date: string | null, type = 'LIGHT', telescope = 'Askar FRA400', file = '') => {
     n++;
-    db.prepare('INSERT INTO fits_images VALUES (?,?,?,?,?,?,?,?)').run(`i${n}`, `h${n}`, `f${n}.fits`, object, type, 'Ha', 300, date);
+    db.prepare('INSERT INTO fits_images VALUES (?,?,?,?,?,?,?,?,?,?)').run(`i${n}`, `h${n}`, `f${n}.fits`, object, type, 'Ha', 300, date, telescope, file);
   };
   const p = createProjects({ db, dir });
   const get = (name: string) => p.list().projects.find(x => x.name === name)!;
@@ -117,4 +118,33 @@ test('without the folder mounted the statuses still work', async () => {
   p.close(v, { processed_on: '2026-10-05' });
   assert.equal(get('M33').status, 'processat');
   assert.equal(fs.existsSync(dir), false);
+});
+
+test('Trevinca and other telescopes never share a project', async () => {
+  assert.equal(originOf({ telescope: 'FRA 400' }), 'trevinca');
+  assert.equal(originOf({ telescope: '', file_path: '00-ALZIR/2026-09-14/M 13/LIGHT/x.fits' }), 'trevinca');
+  assert.equal(originOf({ telescope: 'T24', file_path: 'iTelescope/x.fits' }), 'altres');
+  const { dir, light, p, upload } = setup();
+  light('M31', '2026-10-01'); light('M31', '2022-10-01', 'LIGHT', 'T24'); light('M51', '2022-10-01', 'LIGHT', 'T24');
+  const of = (o: string) => p.list().projects.filter(x => x.origin === o);
+  assert.deepEqual(of('trevinca').map(x => [x.name, x.lights]), [['M31', 1]]);
+  assert.deepEqual(of('altres').map(x => [x.name, x.lights]).sort(), [['M31', 1], ['M51', 1]]);
+  assert.throws(() => p.merge(of('altres')[0].id, of('trevinca')[0].id), status(409));
+  const v = p.start(of('altres').find(x => x.name === 'M31')!.id);
+  assert.equal(of('altres').find(x => x.name === 'M31')!.versions[0].lights, 1);
+  await upload(v, 'a.jpg', 'a');
+  assert.ok(fs.existsSync(path.join(dir, 'iTelescope i altres', 'M31', 'v1', 'a.jpg')));
+  assert.ok(fs.existsSync(path.join(dir, p.removeVersion(v)!, 'a.jpg')));
+});
+
+test('a database from the first version is upgraded with its versions', () => {
+  const { dir, db, light, p } = setup();
+  light('M51', '2022-10-01'); light('M31', '2022-10-01'); light('M33', '2026-10-01');
+  for (const x of p.list().projects) p.addLegacy(x.id, { processed_on: '2026-11-01' });
+  db.exec("ALTER TABLE projects DROP COLUMN origin; UPDATE fits_images SET telescope = 'T24' WHERE date_obs < '2023'");
+  light('M31', '2026-10-01');
+  const again = createProjects({ db, dir });
+  const rows = again.list().projects.map(x => [x.origin, x.name, x.lights, x.versions.length].join(' ')).sort();
+  assert.deepEqual(rows, ['altres M31 1 0', 'altres M51 1 1', 'trevinca M31 1 1', 'trevinca M33 1 1']);
+  assert.equal(createProjects({ db, dir }).list().projects.length, 4);
 });

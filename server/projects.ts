@@ -7,6 +7,8 @@ import type { Readable } from 'stream';
 import type { Express, Request, Response } from 'express';
 import type Database from 'better-sqlite3';
 import { objectKey } from '../src/utils/objectKey';
+import { ORIGIN_LABEL, originOf } from '../src/utils/origin';
+import type { Origin } from '../src/utils/origin';
 
 /**
  * Projects: what has been processed, what is pending and with which frames.
@@ -14,6 +16,8 @@ import { objectKey } from '../src/utils/objectKey';
  *  - A project groups one or more catalogue object names ("M 33", "M33",
  *    "M33 panell 2"). Spelling variants are grouped automatically; panels can
  *    be merged by hand. New objects in the catalogue get a project by themselves.
+ *  - Frames from Trevinca and from other telescopes never share a project: M31
+ *    taken at iTelescope and M31 from Trevinca are two. See originOf().
  *  - A version is one processing of a project. Starting one takes a snapshot of
  *    the lights available at that moment, so frames captured later show up as
  *    new. Closing it keeps the notes and the final TIFF/JPG files.
@@ -70,6 +74,9 @@ CREATE TABLE IF NOT EXISTS project_files (
 );
 `;
 
+/** Keys from other telescopes carry a prefix, so they never meet Trevinca's. */
+const scopedKey = (origin: Origin, key: string) => (origin === 'altres' ? `ALTRES|${key}` : key);
+
 const FINAL_EXT = /\.(tiff?|jpe?g)$/i;
 const UNIDENTIFIED = new Set(['', 'DESCONEGUT', 'UNKNOWN']);
 const TRASH_DIR = '_eliminats';
@@ -83,6 +90,9 @@ interface Light {
   ref: string;
   file_name: string;
   object_name: string;
+  origin: Origin;
+  /** Object key without the origin; empty-ish when the object is unknown. */
+  object: string;
   key: string;
   filter: string;
   exposure: number;
@@ -104,6 +114,7 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
   const { db } = deps;
   const root = path.resolve(deps.dir || process.env.PROCESSED_DIR || '/data/processats');
   db.exec(SCHEMA);
+  addOrigin();
 
   /** null when files can be stored; otherwise why not. */
   function storageProblem(): string | null {
@@ -118,28 +129,62 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
 
   function readLights(): Light[] {
     const rows = db.prepare(`
-      SELECT id, file_hash, file_name, object_name, filter_name, exposure_time, date_obs
+      SELECT id, file_hash, file_name, file_path, telescope, object_name, filter_name, exposure_time, date_obs
       FROM fits_images WHERE image_type = 'LIGHT'
     `).all() as any[];
-    return rows.map(r => ({
+    return rows.map(r => {
+      const origin = originOf(r);
+      const object = objectKey(r.object_name);
+      return {
       // The hash survives a re-import of the catalogue; the id does not.
       ref: r.file_hash || `id:${r.id}`,
       file_name: r.file_name,
       object_name: String(r.object_name || '').trim(),
-      key: objectKey(r.object_name),
+      origin,
+      object,
+      key: scopedKey(origin, object),
       filter: r.filter_name || 'Sense filtre',
       exposure: Number(r.exposure_time) || 0,
       date: String(r.date_obs || '').slice(0, 10)
-    }));
+      };
+    });
   }
 
-  function insertProject(name: string, manual: boolean): number {
-    const base = safeName(name, 'Projecte');
+  /**
+   * One-off upgrade from the first version, which did not tell origins apart.
+   * Projects made only of frames from other telescopes move there with their
+   * versions; mixed ones stay in Trevinca and syncObjects() creates the other half.
+   */
+  function addOrigin() {
+    const columns = db.prepare("SELECT name FROM pragma_table_info('projects')").all() as { name: string }[];
+    if (columns.some(c => c.name === 'origin')) return;
+    db.transaction(() => {
+      db.exec("ALTER TABLE projects ADD COLUMN origin TEXT NOT NULL DEFAULT 'trevinca'");
+      const origins = new Map<string, Set<Origin>>();
+      for (const l of readLights()) {
+        if (!origins.has(l.object)) origins.set(l.object, new Set());
+        origins.get(l.object)!.add(l.origin);
+      }
+      for (const p of db.prepare('SELECT id FROM projects').all() as { id: number }[]) {
+        const keys = Array.from(keysOf(p.id));
+        const found = new Set(keys.flatMap(k => Array.from(origins.get(k) || [])));
+        if (!found.has('altres') || found.has('trevinca')) continue;
+        db.prepare("UPDATE projects SET origin = 'altres' WHERE id = ?").run(p.id);
+        for (const k of keys) {
+          db.prepare('UPDATE project_objects SET object_key = ? WHERE object_key = ?').run(scopedKey('altres', k), k);
+        }
+      }
+    })();
+  }
+
+  function insertProject(name: string, manual: boolean, origin: Origin): number {
+    const own = safeName(name, 'Projecte');
+    const base = origin === 'altres' ? `${ORIGIN_LABEL.altres}/${own}` : own;
     const taken = db.prepare('SELECT 1 FROM projects WHERE folder = ?');
     let folder = base;
     for (let n = 2; folder.toLowerCase() === TRASH_DIR || taken.get(folder); n++) folder = `${base} (${n})`;
-    return Number(db.prepare('INSERT INTO projects (name, folder, manual) VALUES (?, ?, ?)')
-      .run(name, folder, manual ? 1 : 0).lastInsertRowid);
+    return Number(db.prepare('INSERT INTO projects (name, folder, manual, origin) VALUES (?, ?, ?, ?)')
+      .run(name, folder, manual ? 1 : 0, origin).lastInsertRowid);
   }
 
   /** Gives every object of the catalogue a project. */
@@ -147,8 +192,8 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     const known = new Set((db.prepare('SELECT object_key FROM project_objects').all() as any[]).map(r => r.object_key));
     const link = db.prepare('INSERT INTO project_objects (object_key, project_id) VALUES (?, ?)');
     for (const l of lights) {
-      if (known.has(l.key) || UNIDENTIFIED.has(l.key)) continue;
-      link.run(l.key, insertProject(l.object_name, false));
+      if (known.has(l.key) || UNIDENTIFIED.has(l.object)) continue;
+      link.run(l.key, insertProject(l.object_name, false, l.origin));
       known.add(l.key);
     }
   });
@@ -165,9 +210,10 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     return v;
   }
 
-  const keysOf = (projectId: number) => new Set(
-    (db.prepare('SELECT object_key FROM project_objects WHERE project_id = ?').all(projectId) as any[]).map(r => r.object_key as string)
-  );
+  function keysOf(projectId: number) {
+    const rows = db.prepare('SELECT object_key FROM project_objects WHERE project_id = ?').all(projectId) as { object_key: string }[];
+    return new Set(rows.map(r => r.object_key));
+  }
 
   function list() {
     const lights = readLights();
@@ -245,6 +291,7 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
       return [{
         id: p.id as number,
         name: p.name as string,
+        origin: p.origin as Origin,
         status,
         lights: ls.length,
         seconds,
@@ -273,15 +320,17 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     return { projects, unidentified_lights: unidentified, storage: { path: root, problem: storageProblem() } };
   }
 
-  function create(name: unknown) {
+  function create(name: unknown, from: unknown = 'trevinca') {
+    const origin: Origin = from === 'altres' ? 'altres' : 'trevinca';
     const clean = typeof name === 'string' ? name.trim().slice(0, 120) : '';
-    const key = objectKey(clean);
-    if (UNIDENTIFIED.has(key)) throw new ProjectError(400, "Cal el nom de l'objecte");
+    const object = objectKey(clean);
+    const key = scopedKey(origin, object);
+    if (UNIDENTIFIED.has(object)) throw new ProjectError(400, "Cal el nom de l'objecte");
     return db.transaction(() => {
       if (db.prepare('SELECT 1 FROM project_objects WHERE object_key = ?').get(key)) {
         throw new ProjectError(409, `Ja hi ha un projecte per a «${clean}»`);
       }
-      const id = insertProject(clean, true);
+      const id = insertProject(clean, true, origin);
       db.prepare('INSERT INTO project_objects (object_key, project_id) VALUES (?, ?)').run(key, id);
       return id;
     })();
@@ -351,7 +400,7 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
       db.prepare('DELETE FROM project_versions WHERE id = ?').run(versionId);
       // Last step: if the move fails, the transaction rolls the rows back.
       if (hasFiles && fs.existsSync(path.join(root, rel))) {
-        movedTo = path.join(TRASH_DIR, `${rel.split(path.sep).join('_')}_${Date.now()}`);
+        movedTo = path.join(TRASH_DIR, `${rel.split(/[\\/]/).join('_')}_${Date.now()}`);
         fs.mkdirSync(path.join(root, TRASH_DIR), { recursive: true });
         fs.renameSync(path.join(root, rel), path.join(root, movedTo));
       }
@@ -361,8 +410,9 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
 
   const merge = (sourceId: number, targetId: number) => db.transaction(() => {
     const source = getProject(sourceId);
-    getProject(targetId);
+    const target = getProject(targetId);
     if (sourceId === targetId) throw new ProjectError(400, 'Tria un altre projecte');
+    if (source.origin !== target.origin) throw new ProjectError(409, 'No es poden unir fotos de Trevinca amb les d’altres telescopis');
     if (db.prepare('SELECT 1 FROM project_versions WHERE project_id = ?').get(sourceId)) {
       throw new ProjectError(409, `«${source.name}» ja té versions i no es pot unir a un altre projecte`);
     }
@@ -461,7 +511,7 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     const id = (req: Request) => Number(req.params.id);
 
     app.get('/api/projects', route(() => list()));
-    app.post('/api/projects', route(req => ({ id: create(req.body?.name) })));
+    app.post('/api/projects', route(req => ({ id: create(req.body?.name, req.body?.origin) })));
     app.post('/api/projects/:id/start', route(req => ({ version_id: start(id(req)) })));
     app.post('/api/projects/:id/legacy', route(req => ({ version_id: addLegacy(id(req), req.body) })));
     app.post('/api/projects/:id/merge', route(req => { merge(id(req), Number(req.body?.into)); }));

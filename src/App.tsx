@@ -258,6 +258,7 @@ export default function App() {
       filters.image_type,
       filters.filter_name,
       filters.object_name,
+      filters.origin,
       filters.min_exposure,
       filters.max_exposure,
       filters.min_temp,
@@ -428,8 +429,8 @@ export default function App() {
       {/* Projects: status, versions and final files */}
       {section === 'projects' && (
         <ProjectsView
-          onShowLights={(objectName) => {
-            setFilters({ ...DEFAULT_FILTERS, object_name: objectName, image_type: 'LIGHT' });
+          onShowLights={(objectName, origin) => {
+            setFilters({ ...DEFAULT_FILTERS, object_name: objectName, origin, image_type: 'LIGHT' });
             setSection('catalogue');
           }}
         />

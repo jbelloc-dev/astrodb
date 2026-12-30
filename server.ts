@@ -12,6 +12,7 @@ import { createSqlConsole } from './server/sqlConsole';
 import { createFitsZip, parseIds, ZipRequestError } from './server/fitsZip';
 import { createSmallThumbs } from './server/smallThumbs';
 import { createProjects } from './server/projects';
+import { createRepair } from './server/repair';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -239,6 +240,7 @@ const findIdByHashStmt = db.prepare('SELECT id FROM fits_images WHERE file_hash 
 const insertManyTx = db.transaction((rows: any[]) => {
   let count = 0;
   for (const row of rows) {
+    if (repair.wasRemoved(row.id)) continue;
     if (row.file_hash && findIdByHashStmt.get(row.file_hash, row.id)) continue;
     upsertStmt.run(row);
     count++;
@@ -291,6 +293,14 @@ const nasScanner = createNasScanner({
   db,
   toRow: toImageRow,
   saveRows: (rows) => insertManyTx(rows)
+});
+
+const repair = createRepair({
+  db,
+  dataDir: DATA_DIR,
+  isEnabled: () => nasScanner.isEnabled(),
+  resolveInsideRoot: (p) => nasScanner.resolveInsideRoot(p),
+  deleteThumbnailFile
 });
 
 const duplicates = createDuplicateTools({
@@ -632,6 +642,9 @@ async function startServer() {
 
   // Projects: processing status, versions and final files
   projects.registerRoutes(app);
+
+  // Clean-up of rows left by old browser imports
+  repair.registerRoutes(app);
 
   // SQL Explorer console. Read-only unless ASTRODB_SQL_ALLOW_WRITE=true.
   app.get('/api/sql/info', (req: Request, res: Response) => {

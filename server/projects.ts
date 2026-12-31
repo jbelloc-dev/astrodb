@@ -9,6 +9,7 @@ import type Database from 'better-sqlite3';
 import { objectKey } from '../src/utils/objectKey';
 import { ORIGIN_LABEL, originOf } from '../src/utils/origin';
 import type { Origin } from '../src/utils/origin';
+import { createPreviews } from './previews';
 
 /**
  * Projects: what has been processed, what is pending and with which frames.
@@ -110,8 +111,9 @@ interface VersionRow {
   notes: string;
 }
 
-export function createProjects(deps: { db: Database.Database; dir?: string }) {
+export function createProjects(deps: { db: Database.Database; dir?: string; previewsDir?: string }) {
   const { db } = deps;
+  const previews = createPreviews(deps.previewsDir || path.join(process.cwd(), '.data', 'previews'));
   const root = path.resolve(deps.dir || process.env.PROCESSED_DIR || '/data/processats');
   db.exec(SCHEMA);
   addOrigin();
@@ -490,10 +492,22 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
   }
 
   function filePath(fileId: number) {
-    const f = db.prepare('SELECT file_name, rel_path FROM project_files WHERE id = ?').get(fileId) as any;
+    const f = db.prepare('SELECT file_name, rel_path, sha256 FROM project_files WHERE id = ?').get(fileId) as any;
     const abs = f && path.resolve(root, f.rel_path);
     if (!abs || !abs.startsWith(root + path.sep) || !fs.existsSync(abs)) throw new ProjectError(404, 'El fitxer no és a la carpeta de processats');
-    return { abs, name: f.file_name as string };
+    return { abs, name: f.file_name as string, sha256: f.sha256 as string };
+  }
+
+  /** A picture any browser can show: the JPG itself or a preview of the TIFF. */
+  async function previewPath(fileId: number): Promise<string> {
+    const f = filePath(fileId);
+    if (/\.jpe?g$/i.test(f.name)) return f.abs;
+    try {
+      return await previews.get(f.abs, f.sha256);
+    } catch (err) {
+      console.warn(`[projectes] Sense previsualització de ${f.name}:`, (err as Error).message);
+      throw new ProjectError(422, `No s'ha pogut fer la previsualització de «${f.name}»`);
+    }
   }
 
   function registerRoutes(app: Express) {
@@ -522,6 +536,12 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     app.put('/api/project-versions/:id/files', route(async req => ({
       file: await saveFile(id(req), req.query.name, Number(req.headers['content-length']), req)
     })));
+    app.get('/api/project-files/:id/preview', route(async (req, res) => {
+      const file = await previewPath(id(req));
+      if (res.destroyed) return;
+      res.sendFile(file, { dotfiles: 'allow' });
+      return new Promise<void>(resolve => { res.on('close', () => resolve()); });
+    }));
     app.get('/api/project-files/:id', route((req, res) => {
       const f = filePath(id(req));
       if (/\.jpe?g$/i.test(f.name) && !req.query.download) res.sendFile(f.abs, { dotfiles: 'allow' });
@@ -550,5 +570,5 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     );
   }
 
-  return { root, versionLights, keyOf, projectByKey, storageProblem, list, create, start, addLegacy, close, setNotes, removeVersion, merge, split, saveFile, filePath, registerRoutes };
+  return { root, versionLights, keyOf, projectByKey, storageProblem, list, create, start, addLegacy, close, setNotes, removeVersion, merge, split, saveFile, filePath, previewPath, registerRoutes };
 }

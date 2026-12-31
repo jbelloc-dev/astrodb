@@ -148,3 +148,46 @@ test('a database from the first version is upgraded with its versions', () => {
   assert.deepEqual(rows, ['altres M31 1 0', 'altres M51 1 1', 'trevinca M31 1 1', 'trevinca M33 1 1']);
   assert.equal(createProjects({ db, dir }).list().projects.length, 4);
 });
+
+test('a TIFF gets a JPEG preview that keeps its tones', async () => {
+  const { dir, db, light } = setup();
+  const p = createProjects({ db, dir, previewsDir: path.join(dir, 'prev') });
+  light('M13', '2026-09-14');
+  const v = p.start(p.list().projects[0].id);
+  const put = (name: string, body: Buffer) => p.saveFile(v, name, body.length, Readable.from([body]));
+  const w = 64, h = 48;
+
+  // Minimal uncompressed RGB TIFF, every pixel at the given value.
+  const tiff = (bits: 16 | 32, value: number) => {
+    const px = Buffer.alloc(w * h * 3 * (bits / 8));
+    for (let i = 0; i < w * h * 3; i++) bits === 16 ? px.writeUInt16LE(Math.round(value * 65535), i * 2) : px.writeFloatLE(value, i * 4);
+    const tags: [number, number, number, number][] = [
+      [256, 4, 1, w], [257, 4, 1, h], [258, 3, 3, 0], [259, 3, 1, 1], [262, 3, 1, 2], [273, 4, 1, 0],
+      [277, 3, 1, 3], [278, 4, 1, h], [279, 4, 1, px.length], [339, 3, 3, 0]
+    ];
+    const end = 8 + 2 + tags.length * 12 + 4;
+    const head = Buffer.alloc(end + 12);
+    head.write('II'); head.writeUInt16LE(42, 2); head.writeUInt32LE(8, 4); head.writeUInt16LE(tags.length, 8);
+    tags.forEach(([tag, type, count, val], i) => {
+      const o = 10 + i * 12;
+      head.writeUInt16LE(tag, o); head.writeUInt16LE(type, o + 2); head.writeUInt32LE(count, o + 4);
+      head.writeUInt32LE(tag === 258 ? end : tag === 339 ? end + 6 : tag === 273 ? end + 12 : val, o + 8);
+    });
+    for (let i = 0; i < 3; i++) { head.writeUInt16LE(bits, end + i * 2); head.writeUInt16LE(bits === 32 ? 3 : 1, end + 6 + i * 2); }
+    return Buffer.concat([head, px]);
+  };
+  const { default: sharp } = await import('sharp');
+  for (const bits of [16, 32] as const) {
+    const f = await put(`m13_${bits}.tif`, tiff(bits, 0.25));
+    const [a, b] = await Promise.all([p.previewPath(f.id), p.previewPath(f.id)]);
+    assert.equal(a, b);
+    const { data, info } = await sharp(a).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height], [w, h]);
+    assert.ok(Math.abs(data[0] - 64) <= 2, `${bits} bits: ${data[0]}`);
+  }
+  const bad = await put('trencat.tif', Buffer.from('no és un TIFF'));
+  await assert.rejects(p.previewPath(bad.id), status(422));
+  const after = await put('bo.tif', tiff(16, 0.5));
+  assert.ok(fs.existsSync(await p.previewPath(after.id)));
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'prev')).filter(x => x.endsWith('.part')), []);
+});

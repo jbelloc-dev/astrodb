@@ -530,5 +530,16 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     }));
   }
 
-  return { root, storageProblem, list, create, start, addLegacy, close, setNotes, removeVersion, merge, split, saveFile, filePath, registerRoutes };
+  /** Object key of a catalogue row, as used to assign it to a project. */
+  const keyOf = (r: { telescope?: string | null; file_path?: string | null; object_name?: string | null }) =>
+    scopedKey(originOf(r), objectKey(r.object_name));
+
+  function projectByKey() {
+    syncObjects(readLights());
+    return new Map<string, number>(
+      (db.prepare('SELECT object_key, project_id FROM project_objects').all() as any[]).map(r => [r.object_key, r.project_id])
+    );
+  }
+
+  return { root, keyOf, projectByKey, storageProblem, list, create, start, addLegacy, close, setNotes, removeVersion, merge, split, saveFile, filePath, registerRoutes };
 }

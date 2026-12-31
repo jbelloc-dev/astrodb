@@ -13,6 +13,7 @@ import { createFitsZip, parseIds, ZipRequestError } from './server/fitsZip';
 import { createSmallThumbs } from './server/smallThumbs';
 import { createProjects } from './server/projects';
 import { createRepair } from './server/repair';
+import { createCalibration } from './server/calibration';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -322,6 +323,16 @@ const duplicates = createDuplicateTools({
 const fitsZip = createFitsZip({ db, root: nasScanner.root });
 
 const projects = createProjects({ db });
+
+const calibration = createCalibration({
+  db,
+  projects,
+  exists: (p) => {
+    const abs = nasScanner.resolveInsideRoot(p);
+    try { return abs !== null && fs.statSync(abs).isFile(); } catch { return false; }
+  }
+});
+
 {
   const problem = projects.storageProblem();
   console.log(problem ? `[projectes] No es podran desar definitius: ${problem}` : `[projectes] Definitius a ${projects.root}`);
@@ -645,6 +656,9 @@ async function startServer() {
 
   // Clean-up of rows left by old browser imports
   repair.registerRoutes(app);
+
+  // Library of darks and flats
+  calibration.registerRoutes(app);
 
   // SQL Explorer console. Read-only unless ASTRODB_SQL_ALLOW_WRITE=true.
   app.get('/api/sql/info', (req: Request, res: Response) => {

@@ -34,6 +34,7 @@ import { ExportModal } from './components/ExportModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DuplicatesModal } from './components/DuplicatesModal';
 import { DownloadZipModal } from './components/DownloadZipModal';
+import { CalibrationView } from './components/CalibrationView';
 import { ProjectsView } from './components/ProjectsView';
 import { StatsDashboard } from './components/StatsDashboard';
 
@@ -435,6 +436,9 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Library of darks and flats */}
+      {section === 'calibration' && <CalibrationView />}
 
       {/* Photo catalogue */}
       {section === 'catalogue' && <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex flex-col lg:flex-row gap-5">

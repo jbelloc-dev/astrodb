@@ -4,6 +4,8 @@ import {
   Images, Loader2, Play, Plus, RefreshCw, Search, Sparkles, Trash2, Upload, X
 } from 'lucide-react';
 import { formatBytes } from './DownloadZipModal';
+import { fetchCalibration, NeedsList } from './CalibrationView';
+import type { CalibrationData } from './CalibrationView';
 import { ORIGIN_LABEL } from '../utils/origin';
 import type { Origin } from '../utils/origin';
 
@@ -188,7 +190,10 @@ const ProjectDetail: React.FC<{
   storageProblem: string | null;
   reload: () => Promise<void>;
   onShowLights: (objectName: string, origin: Origin) => void;
-}> = ({ project, others, storageProblem, reload, onShowLights }) => {
+  calibration: CalibrationData | null;
+}> = ({ project, others, storageProblem, reload, onShowLights, calibration }) => {
+  const [newType, setNewType] = useState('DARK');
+  const needs = calibration?.needs[project.id] || [];
   const [form, setForm] = useState<FormMode | null>(null);
   const [mergeInto, setMergeInto] = useState('');
   const [busy, setBusy] = useState(false);
@@ -240,6 +245,13 @@ const ProjectDetail: React.FC<{
           onDone={async () => { await reload(); setForm(null); }} />
       )}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
+
+      {needs.length > 0 && (
+        <section className="border-t border-slate-700/60 pt-3 space-y-2">
+          <h4 className="text-sm font-semibold text-white">Darks i flats</h4>
+          <NeedsList needs={needs} sets={calibration!.sets} />
+        </section>
+      )}
 
       {project.versions.map(v => (
         <section key={v.id} className="border-t border-slate-700/60 pt-3 space-y-2">
@@ -314,12 +326,23 @@ const ProjectDetail: React.FC<{
           )}
         </div>
       )}
+      {project.origin === 'trevinca' && project.versions.length === 0 && project.lights > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+          <label htmlFor={`type-${project.id}`}>No són lights? Corregeix-ne el tipus al catàleg:</label>
+          <select id={`type-${project.id}`} value={newType} onChange={e => setNewType(e.target.value)} className={`${field} !w-28`}>
+            <option value="DARK">Darks</option><option value="FLAT">Flats</option><option value="BIAS">Bias</option>
+          </select>
+          <button className={secondary} disabled={busy}
+            onClick={() => run(() => api(`/api/projects/${project.id}/retype`, 'POST', { type: newType }))}>Corregir {plural(project.lights, 'fotograma', 'fotogrames')}</button>
+        </div>
+      )}
     </div>
   );
 };
 
 export const ProjectsView: React.FC<{ onShowLights: (objectName: string, origin: Origin) => void }> = ({ onShowLights }) => {
   const [data, setData] = useState<Listing | null>(null);
+  const [calibration, setCalibration] = useState<CalibrationData | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Trevinca is the main list; everything else lives in its own folder.
   const [origin, setOrigin] = useState<Origin>('trevinca');
@@ -332,6 +355,8 @@ export const ProjectsView: React.FC<{ onShowLights: (objectName: string, origin:
     try {
       setData(await api('/api/projects'));
       setError(null);
+      // Extra information: the list works without it.
+      fetchCalibration().then(setCalibration).catch(err => console.warn('Darks i flats:', err));
     } catch (err: any) { setError(err.message || String(err)); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -436,7 +461,7 @@ export const ProjectsView: React.FC<{ onShowLights: (objectName: string, origin:
                 </button>
                 {expanded && (
                   <ProjectDetail project={p} others={projects.filter(o => o.id !== p.id)} storageProblem={data!.storage.problem}
-                    reload={load} onShowLights={onShowLights} />
+                    reload={load} onShowLights={onShowLights} calibration={calibration} />
                 )}
               </li>
             );

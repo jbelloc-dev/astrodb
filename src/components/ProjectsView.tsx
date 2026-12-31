@@ -65,20 +65,21 @@ async function api(url: string, method = 'GET', body?: unknown) {
 
 /** A final file: its picture (opens large) and the link to the original. */
 function FinalFile({ file: f }: { file: ProjectFile; key?: number }) {
-  const [failed, setFailed] = useState(false);
+  // An XISF is kept to go on working in PixInsight; there is no picture to show.
+  const xisf = /\.xisf$/i.test(f.file_name);
+  const [failed, setFailed] = useState(xisf);
   const url = `/api/project-files/${f.id}`;
-  const jpg = /\.jpe?g$/i.test(f.file_name);
   return (
     <li className="w-40 text-xs">
       <a href={failed ? `${url}?download=1` : `${url}/preview`} target={failed ? undefined : '_blank'} rel="noreferrer" className="group block">
         <span className="h-28 rounded-md bg-[#0D1117] border border-slate-700 group-hover:border-slate-500 flex items-center justify-center overflow-hidden">
           {failed
-            ? <FileImage className="w-7 h-7 text-slate-500" />
+            ? <span className="flex flex-col items-center gap-1 text-slate-400"><FileImage className="w-7 h-7" />{xisf && 'XISF'}</span>
             : <img src={`${url}/preview`} alt={f.file_name} loading="lazy" onError={() => setFailed(true)} className="w-full h-full object-cover" />}
         </span>
         <span className="block mt-1 text-slate-200 break-all">{f.file_name}</span>
       </a>
-      {failed && !jpg && <span className="block text-slate-400">Sense previsualització</span>}
+      {failed && !xisf && <span className="block text-slate-400">Sense previsualització</span>}
       <a href={`${url}?download=1`} className="inline-flex items-center gap-1 text-slate-400 hover:text-white">
         <Download className="w-3 h-3" /> {formatBytes(f.file_size)}
       </a>
@@ -125,7 +126,10 @@ const VersionForm: React.FC<{
   const busy = progress !== null;
 
   const pick = (list: FileList | null) => {
-    const picked = Array.from(list || []);
+    const all = Array.from(list || []);
+    const picked = all.filter(f => /\.(tiff?|jpe?g|xisf)$/i.test(f.name));
+    const other = all.filter(f => !picked.includes(f));
+    setError(other.length ? `Només es poden desar TIFF, JPG o XISF. No es pujarà: ${other.map(f => f.name).join(', ')}` : null);
     setFiles(picked);
     // An old processing is dated by its newest file, unless a date is already set.
     if (mode.kind === 'legacy' && !date && picked.length) {
@@ -167,8 +171,8 @@ const VersionForm: React.FC<{
     <form onSubmit={submit} className="border border-slate-700 rounded-lg p-4 space-y-3 bg-[#0D1117]/60">
       <h4 className="text-sm font-semibold text-white">{title}</h4>
       <label className="block space-y-1">
-        <span className="text-xs text-slate-300">Definitius (TIFF i JPG)</span>
-        <input type="file" multiple accept=".tif,.tiff,.jpg,.jpeg" disabled={busy || !!storageProblem}
+        <span className="text-xs text-slate-300">Definitius (TIFF, JPG i XISF)</span>
+        <input type="file" multiple accept=".tif,.tiff,.jpg,.jpeg,.xisf" disabled={busy || !!storageProblem}
           onChange={e => pick(e.target.files)}
           className="block w-full text-xs text-slate-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-md file:border-0 file:bg-slate-700 file:text-slate-100 file:text-xs disabled:opacity-50" />
       </label>
@@ -434,7 +438,7 @@ export const ProjectsView: React.FC<{ onShowLights: (objectName: string, origin:
       {data?.storage.problem && (
         <p className="flex items-start gap-2 text-xs text-amber-300">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Pots portar els estats i les versions, però encara no desar-hi TIFF ni JPG. {data.storage.problem}.</span>
+          <span>Pots portar els estats i les versions, però encara no desar-hi fitxers. {data.storage.problem}.</span>
         </p>
       )}
       {!data && !error && <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Carregant projectes…</p>}

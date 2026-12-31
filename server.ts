@@ -788,9 +788,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`FITS Astro Classifier server running at http://0.0.0.0:${PORT}`);
   });
+  // Node cuts any request at 5 minutes, too little for a large file over a slow line.
+  server.requestTimeout = 2 * 60 * 60 * 1000;
 }
 
 process.on('unhandledRejection', (reason) => {

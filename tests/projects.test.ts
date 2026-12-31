@@ -187,6 +187,10 @@ test('a TIFF gets a JPEG preview that keeps its tones', async () => {
   }
   const bad = await put('trencat.tif', Buffer.from('no és un TIFF'));
   await assert.rejects(p.previewPath(bad.id), status(422));
+  const xisf = await put('m13.xisf', Buffer.from('XISF0100'));
+  assert.equal(fs.readFileSync(p.filePath(xisf.id).abs, 'utf8'), 'XISF0100');
+  await assert.rejects(p.previewPath(xisf.id), status(422));
+  await assert.rejects(put('m13.fits', Buffer.from('x')), status(415));
   const after = await put('bo.tif', tiff(16, 0.5));
   assert.ok(fs.existsSync(await p.previewPath(after.id)));
   assert.deepEqual(fs.readdirSync(path.join(dir, 'prev')).filter(x => x.endsWith('.part')), []);

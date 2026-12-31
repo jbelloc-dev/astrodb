@@ -100,13 +100,17 @@ export function createRepair(deps: {
     return { onNas, noHash, repeated, lost };
   }
 
+  const groupOf = (r: Row) => ({
+    folder: (r.file_path || '').split(/[\\/]/).slice(0, -1).join('/') || '(sense carpeta)',
+    object: r.object_name || 'Desconegut'
+  });
+
   function report() {
     if (!isEnabled()) return { available: false as const };
     const a = analyse();
     const groups = new Map<string, { folder: string; object: string; type: string; count: number; first: string; last: string }>();
     for (const r of a.lost) {
-      const folder = (r.file_path || '').split(/[\\/]/).slice(0, -1).join('/') || '(sense carpeta)';
-      const object = r.object_name || 'Desconegut';
+      const { folder, object } = groupOf(r);
       const key = `${folder}|${object}|${r.image_type}`;
       const day = (r.date_obs || '').slice(0, 10);
       const g = groups.get(key) || { folder, object, type: r.image_type, count: 0, first: day, last: day };
@@ -210,6 +214,29 @@ export function createRepair(deps: {
     return true;
   }
 
+  /**
+   * Drops the rows of one group of the report whose files are not on the NAS.
+   * The user decides: nothing says where those files are.
+   */
+  async function forget(folder: unknown, object: unknown, type: unknown) {
+    const rows = analyse().lost.filter(r => groupOf(r).folder === folder && groupOf(r).object === object && r.image_type === type);
+    if (rows.length === 0) return 0;
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+    await db.backup(path.join(dataDir, `abans-treure-${stamp}.sqlite`));
+    return db.transaction(() => {
+      let n = 0;
+      for (const r of rows) {
+        const row = db.prepare('SELECT file_path, thumbnail_url FROM fits_images WHERE id = ?').get(r.id) as any;
+        if (!row || located({ ...r, file_path: row.file_path })) continue;
+        db.prepare('DELETE FROM fits_images WHERE id = ?').run(r.id);
+        db.prepare("INSERT OR REPLACE INTO catalog_removed (id, kept_id) VALUES (?, '')").run(r.id);
+        deleteThumbnailFile(row.thumbnail_url);
+        n++;
+      }
+      return n;
+    })();
+  }
+
   const removedStmt = db.prepare('SELECT 1 FROM catalog_removed WHERE id = ?');
   const wasRemoved = (id: string) => removedStmt.get(id) !== undefined;
 
@@ -222,6 +249,11 @@ export function createRepair(deps: {
       if (start()) return res.json({ success: true, state });
       res.status(409).json({ success: false, error: state.running ? 'La neteja ja està en marxa' : 'La carpeta de fotos del NAS no està muntada' });
     });
+    app.post('/api/repair/forget', async (req, res) => {
+      if (state.running || !isEnabled()) return res.status(409).json({ success: false, error: 'Ara no es pot fer: hi ha una neteja en marxa o la carpeta del NAS no està muntada' });
+      try { res.json({ success: true, removed: await forget(req.body?.folder, req.body?.object, req.body?.type) }); }
+      catch (err: any) { res.status(500).json({ success: false, error: err.message }); }
+    });
     // Which of these ids were removed on purpose, so the browser forgets them too.
     app.post('/api/images/removed', (req, res) => {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
@@ -229,5 +261,5 @@ export function createRepair(deps: {
     });
   }
 
-  return { report, start, getState: () => state, wasRemoved, registerRoutes };
+  return { report, start, forget, getState: () => state, wasRemoved, registerRoutes };
 }

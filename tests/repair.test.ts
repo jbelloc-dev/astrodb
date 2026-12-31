@@ -54,6 +54,12 @@ test('repeated rows go, unique ones stay and project versions keep their lights'
   const p = projects.list().projects[0];
   assert.deepEqual([p.status, p.lights, p.versions[0].lights], ['processat', 5, 5]);
 
+  // Dropping a lost group touches only that group.
+  assert.equal(await repair.forget('Trevinca', 'M33', 'DARK'), 0);
+  assert.equal(await repair.forget('Trevinca', 'M33', 'LIGHT'), 1);
+  assert.ok(repair.wasRemoved('perduda'));
+  assert.equal(db.prepare('SELECT COUNT(*) FROM fits_images').pluck().get(), 4);
+
   mounted = false;
   assert.equal(repair.report().available, false);
   assert.equal(repair.start(), false);

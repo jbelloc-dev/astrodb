@@ -13,6 +13,7 @@ import { createFitsZip, parseIds, ZipRequestError } from './server/fitsZip';
 import { createSmallThumbs } from './server/smallThumbs';
 import { createProjects } from './server/projects';
 import { createRepair } from './server/repair';
+import { createCalibration } from './server/calibration';
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const THUMBS_DIR = path.join(DATA_DIR, 'thumbnails');
@@ -322,6 +323,19 @@ const duplicates = createDuplicateTools({
 const fitsZip = createFitsZip({ db, root: nasScanner.root });
 
 const projects = createProjects({ db });
+
+const calibration = createCalibration({
+  db,
+  projects,
+  sizeOf: (p) => {
+    const abs = nasScanner.resolveInsideRoot(p);
+    try {
+      const st = abs === null ? null : fs.statSync(abs);
+      return st?.isFile() ? st.size : null;
+    } catch { return null; }
+  }
+});
+
 {
   const problem = projects.storageProblem();
   console.log(problem ? `[projectes] No es podran desar definitius: ${problem}` : `[projectes] Definitius a ${projects.root}`);
@@ -645,6 +659,22 @@ async function startServer() {
 
   // Clean-up of rows left by old browser imports
   repair.registerRoutes(app);
+
+  // Library of darks and flats
+  calibration.registerRoutes(app);
+
+  // The same working folder as a ZIP, for browsers that cannot write to disk
+  app.get('/api/project-versions/:id/zip', (req: Request, res: Response) => {
+    try {
+      const work = calibration.workPlan(Number(req.params.id));
+      const target = new Map(work.files.map(f => [f.id, f.path]));
+      const p = fitsZip.plan(work.files.map(f => f.id));
+      for (const e of p.entries) e.zipPath = target.get(e.id)!;
+      fitsZip.stream(p, res, `${work.folder}.zip`);
+    } catch (err: any) {
+      res.status(err?.status || 500).json({ success: false, error: err?.message || String(err) });
+    }
+  });
 
   // SQL Explorer console. Read-only unless ASTRODB_SQL_ALLOW_WRITE=true.
   app.get('/api/sql/info', (req: Request, res: Response) => {

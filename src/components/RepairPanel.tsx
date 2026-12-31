@@ -15,6 +15,7 @@ export const RepairPanel: React.FC<{ onFinished: () => void }> = ({ onFinished }
   const [report, setReport] = useState<Report | null>(null);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [showLost, setShowLost] = useState(false);
   const wasRunning = useRef(false);
   const finished = useRef(onFinished);
@@ -45,6 +46,17 @@ export const RepairPanel: React.FC<{ onFinished: () => void }> = ({ onFinished }
     const r = await fetch('/api/repair/start', { method: 'POST' });
     const data = await r.json().catch(() => ({}));
     if (!data.success) setError(data.error || `Error ${r.status}`);
+    await load();
+  };
+
+  const forget = async (g: LostGroup) => {
+    setError(null);
+    const r = await fetch('/api/repair/forget', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: g.folder, object: g.object, type: g.type })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!data.success) setError(data.error || `Error ${r.status}`); else finished.current();
+    setConfirming(null);
     await load();
   };
 
@@ -88,7 +100,7 @@ export const RepairPanel: React.FC<{ onFinished: () => void }> = ({ onFinished }
           {report && report.lost > 0 && (
             <div className="space-y-2">
               <p>
-                <b className="text-slate-100">{report.lost}</b> fotos són al catàleg però no es troben al NAS. No es toquen.{' '}
+                <b className="text-slate-100">{report.lost}</b> fotos són al catàleg però no es troben al NAS. Si no els vols, els pots treure del catàleg.{' '}
                 <button onClick={() => setShowLost(v => !v)} aria-expanded={showLost} className="underline text-blue-300">{showLost ? 'Amagar' : 'Veure quines són'}</button>
               </p>
               {showLost && (
@@ -99,6 +111,14 @@ export const RepairPanel: React.FC<{ onFinished: () => void }> = ({ onFinished }
                       <span>{g.count} {g.type}</span>
                       <span className="text-slate-400">{g.first === g.last ? g.first : `${g.first} a ${g.last}`}</span>
                       <span className="font-mono text-slate-400 break-all">{g.folder}</span>
+                      {confirming === `${g.folder}|${g.object}|${g.type}` ? (
+                        <span className="ml-auto flex gap-3">
+                          <button onClick={() => forget(g)} className="underline text-rose-300">Sí, treure {g.count}</button>
+                          <button onClick={() => setConfirming(null)} className="underline text-slate-300">No</button>
+                        </span>
+                      ) : (
+                        <button onClick={() => setConfirming(`${g.folder}|${g.object}|${g.type}`)} className="ml-auto underline text-blue-300">Treure del catàleg</button>
+                      )}
                     </li>
                   ))}
                 </ul>

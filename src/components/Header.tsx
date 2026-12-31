@@ -16,11 +16,12 @@ import {
   RotateCcw,
   BarChart3,
   Copy,
-  FolderKanban
+  FolderKanban,
+  Aperture
 } from 'lucide-react';
 import { AstroStats } from '../types/fits';
 
-export type AppSection = 'projects' | 'catalogue';
+export type AppSection = 'projects' | 'calibration' | 'catalogue';
 
 interface HeaderProps {
   stats: AstroStats | null;
@@ -104,8 +105,8 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Main sections */}
-          <nav className="flex items-center bg-[#0D1117] border border-slate-700 rounded-md p-0.5" aria-label="Seccions">
-            {([['projects', 'Projectes', FolderKanban], ['catalogue', 'Catàleg de fotos', LayoutGrid]] as const).map(([key, label, Icon]) => (
+          <nav className="flex items-center max-w-full overflow-x-auto bg-[#0D1117] border border-slate-700 rounded-md p-0.5" aria-label="Seccions">
+            {([['projects', 'Projectes', FolderKanban], ['calibration', 'Darks i flats', Aperture], ['catalogue', 'Catàleg de fotos', LayoutGrid]] as const).map(([key, label, Icon]) => (
               <button
                 key={key}
                 id={`tab-${key}`}

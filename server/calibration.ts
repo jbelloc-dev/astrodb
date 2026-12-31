@@ -102,6 +102,10 @@ const angleDiff = (a: number, b: number) => {
 const sameExposure = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.005, a * 0.005);
 const sameSensor = (a: { bin: number; size: string }, b: { bin: number; size: string }) => a.bin === b.bin && a.size === b.size;
 
+/** A name that is valid as one folder or file, on Windows too. */
+const pathPart = (name: string, fallback: string) =>
+  String(name || '').replace(/\s*[\\/|]\s*/g, ' - ').replace(/[<>:"?*\u0000-\u001f]+/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 150) || fallback;
+
 /** Days between a date and a range; 0 inside it, null when a date is unknown. */
 function daysFrom(day: string, first: string, last: string): number | null {
   const [d, f, l] = [dayMs(day), dayMs(first), dayMs(last)];
@@ -112,13 +116,13 @@ function daysFrom(day: string, first: string, last: string): number | null {
 export function createCalibration(deps: {
   db: Database.Database;
   projects: ReturnType<typeof createProjects>;
-  /** Whether the file of a frame is on the NAS. */
-  exists: (filePath: string | null) => boolean;
+  /** Size of the file of a frame, or null if it is not on the NAS. */
+  sizeOf: (filePath: string | null) => number | null;
 }) {
-  const { db, projects, exists } = deps;
+  const { db, projects, sizeOf } = deps;
   db.exec(SCHEMA);
 
-  function readFrames(): Frame[] {
+  function readFrames(origin: 'trevinca' | 'altres' = 'trevinca'): Frame[] {
     const header = (key: string) => `CASE WHEN json_valid(headers_json) THEN json_extract(headers_json, '$."${key}"') END`;
     const rows = db.prepare(`
       SELECT id, image_type, object_name, filter_name, exposure_time, sensor_temp, rotation_angle, gain, date_obs,
@@ -128,8 +132,10 @@ export function createCalibration(deps: {
     `).all() as any[];
     const out: Frame[] = [];
     for (const r of rows) {
-      if (originOf(r) !== 'trevinca') continue;
-      if (r.image_type !== 'LIGHT' && !exists(r.file_path)) continue;
+      if (originOf(r) !== origin) continue;
+      // Other telescopes: their darks and flats are not ours to match.
+      if (origin === 'altres' && r.image_type !== 'LIGHT') continue;
+      if (r.image_type !== 'LIGHT' && sizeOf(r.file_path) === null) continue;
       out.push({
         id: r.id,
         type: r.image_type,
@@ -191,8 +197,10 @@ export function createCalibration(deps: {
     return best;
   }
 
-  function analyse() {
-    const frames = readFrames();
+  type Match = { set: CalibrationSet; days: number | null } | null;
+
+  /** The sets, and which dark and flat each light takes. */
+  function matcher(frames: Frame[]) {
     const sets = buildSets(frames);
     const darks = sets.filter(s => s.type === 'DARK');
     const flats = sets.filter(s => s.type === 'FLAT');
@@ -203,13 +211,24 @@ export function createCalibration(deps: {
         s.temp !== null && f.temp !== null && Math.abs(s.temp - f.temp) <= tolerance));
     for (const s of flats) s.dark_flat = matchDark(s, s.first, DARKFLAT_TEMP_TOLERANCE)?.set.id ?? null;
 
-    const projectOf = projects.projectByKey();
-    const needs = new Map<number, Map<string, Need>>();
-    const cache = new Map<string, { set: CalibrationSet; days: number | null } | null>();
-    const cached = (key: string, fn: () => { set: CalibrationSet; days: number | null } | null) => {
+    const cache = new Map<string, Match>();
+    const cached = (key: string, fn: () => Match) => {
       if (!cache.has(key)) cache.set(key, fn());
       return cache.get(key)!;
     };
+    const darkFor = (f: Frame) => cached(`D|${f.exposure}|${f.temp}|${f.gain}|${f.offset}|${f.bin}|${f.size}|${f.day}`,
+      () => matchDark(f, f.day, TEMP_TOLERANCE));
+    const flatFor = (f: Frame) => cached(`F|${f.filter}|${f.angle}|${f.bin}|${f.size}|${f.day}`,
+      () => f.angle === null ? null : nearest(f.day, flats.filter(s =>
+        sameSensor(s, f) && s.filter === f.filter && s.angle !== null && angleDiff(s.angle, f.angle!) <= ANGLE_TOLERANCE)));
+    return { sets, darkFor, flatFor };
+  }
+
+  function analyse() {
+    const frames = readFrames();
+    const { sets, darkFor, flatFor } = matcher(frames);
+    const projectOf = projects.projectByKey();
+    const needs = new Map<number, Map<string, Need>>();
 
     for (const f of frames) {
       if (f.type !== 'LIGHT') continue;
@@ -219,7 +238,7 @@ export function createCalibration(deps: {
       const temp = f.temp === null ? null : Math.round(f.temp);
       const angle = f.angle === null ? null : Math.round(f.angle) % 360;
 
-      const add = (kind: Need['kind'], key: string, match: { set: CalibrationSet; days: number | null } | null, fields: Partial<Need>) => {
+      const add = (kind: Need['kind'], key: string, match: Match, fields: Partial<Need>) => {
         const mine = needs.get(pid) || new Map<string, Need>();
         needs.set(pid, mine);
         const k = `${key}|${match?.set.id ?? ''}`;
@@ -242,12 +261,10 @@ export function createCalibration(deps: {
       };
 
       const darkKey = `D|${f.exposure}|${temp}|${camera}`;
-      add('DARK', darkKey, cached(`${darkKey}|${f.day}`, () => matchDark(f, f.day, TEMP_TOLERANCE)), { exposure: f.exposure, temp });
+      add('DARK', darkKey, darkFor(f), { exposure: f.exposure, temp });
 
       const flatKey = `F|${f.filter}|${angle}|${f.bin}|${f.size}`;
-      add('FLAT', flatKey, cached(`${flatKey}|${f.day}`, () => f.angle === null ? null : nearest(f.day, flats.filter(s =>
-        sameSensor(s, f) && s.filter === f.filter && s.angle !== null && angleDiff(s.angle, f.angle!) <= ANGLE_TOLERANCE))),
-      { filter: f.filter || null, angle });
+      add('FLAT', flatKey, flatFor(f), { filter: f.filter || null, angle });
     }
     return { sets, needs };
   }
@@ -279,6 +296,88 @@ export function createCalibration(deps: {
         SELECT batch, label, new_type, COUNT(*) AS count, MIN(created_at) AS created_at
         FROM catalog_type_fixes GROUP BY batch ORDER BY batch DESC
       `).all()
+    };
+  }
+
+  /**
+   * Working folder of a version: which files, and where each one goes.
+   *
+   *   M33_v1/LIGHTS/<filter>/SESSION_1/   lights
+   *   M33_v1/FLATS/<filter>/SESSION_1/    the flats of those lights
+   *   M33_v1/DARKS/180s_-10C/             darks, dark flats included
+   *
+   * SESSION is a grouping keyword of WBPP: it reads the value after the
+   * underscore from the path and pairs each group of lights with its flats.
+   * Lights without flats go to SESSION_0.
+   */
+  function workPlan(versionId: number) {
+    const { project, refs } = projects.versionLights(versionId);
+    const wanted = new Set(refs);
+    const frames = readFrames(project.origin);
+    const rows = new Map((db.prepare('SELECT id, file_name, file_path, file_hash FROM fits_images').all() as any[]).map(r => [r.id as string, r]));
+    const refOf = (id: string) => rows.get(id)?.file_hash || `id:${id}`;
+    const lights = frames.filter(f => f.type === 'LIGHT' && wanted.has(refOf(f.id)));
+    const { sets, darkFor, flatFor } = matcher(frames);
+    const byId = new Map(sets.map(s => [s.id, s]));
+    const own = project.origin === 'trevinca';
+
+    const folder = `${pathPart(project.name, 'Projecte')}_v${project.version_no}`;
+    const files: { id: string; path: string; size: number; hash: string }[] = [];
+    const missing: string[] = [];
+    const placed = new Set<string>();
+    const taken = new Set<string>();
+    const place = (id: string, dir: string) => {
+      if (placed.has(id)) return;
+      placed.add(id);
+      const row = rows.get(id);
+      const size = sizeOf(row?.file_path ?? null);
+      if (size === null) { missing.push(row?.file_name || id); return; }
+      const name = pathPart(row.file_name, `${id}.fits`);
+      const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+      let path = `${folder}/${dir}/${name}`;
+      for (let n = 2; taken.has(path.toLowerCase()); n++) path = `${folder}/${dir}/${name.slice(0, dot)}_${n}${name.slice(dot)}`;
+      taken.add(path.toLowerCase());
+      files.push({ id, path, size, hash: row.file_hash || '' });
+    };
+
+    const session = new Map<string, number>();
+    const darks = new Map<string, 'dark' | 'dark flat'>();
+    const counts = { lights: 0, without_flat: 0, without_dark: 0 };
+    for (const f of [...lights].sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id))) {
+      const filter = pathPart(f.filter, 'Sense filtre');
+      counts.lights++;
+      if (!own) { place(f.id, `LIGHTS/${filter}`); continue; }
+      const flat = flatFor(f);
+      if (flat && !session.has(flat.set.id)) session.set(flat.set.id, session.size + 1);
+      if (!flat) counts.without_flat++;
+      place(f.id, `LIGHTS/${filter}/SESSION_${flat ? session.get(flat.set.id) : 0}`);
+      const dark = darkFor(f);
+      if (dark) darks.set(dark.set.id, 'dark'); else counts.without_dark++;
+    }
+    for (const [id, n] of session) {
+      const flat = byId.get(id)!;
+      for (const frame of flat.frame_ids) place(frame, `FLATS/${pathPart(flat.filter || '', 'Sense filtre')}/SESSION_${n}`);
+      if (flat.dark_flat && !darks.has(flat.dark_flat)) darks.set(flat.dark_flat, 'dark flat');
+    }
+    for (const id of darks.keys()) {
+      const s = byId.get(id)!;
+      const temp = s.temp === null ? '' : `_${Math.round(s.temp)}C`;
+      for (const frame of s.frame_ids) place(frame, `DARKS/${Number(s.exposure.toFixed(3))}s${temp}`);
+    }
+
+    const count = (dir: string) => files.filter(f => f.path.startsWith(`${folder}/${dir}/`)).length;
+    return {
+      version_id: versionId,
+      folder,
+      files,
+      total_bytes: files.reduce((n, f) => n + f.size, 0),
+      counts: { ...counts, lights: count('LIGHTS'), flats: count('FLATS'), darks: count('DARKS') },
+      // Lights of the version that left the catalogue or the NAS since it started.
+      missing: missing.length + (wanted.size - lights.length),
+      sessions: Array.from(session, ([id, n]) => {
+        const s = byId.get(id)!;
+        return { n, filter: s.filter, angle: s.angle, first: s.first, last: s.last, flats: s.count, dark_flat: !!s.dark_flat };
+      })
     };
   }
 
@@ -318,9 +417,10 @@ export function createCalibration(deps: {
       }
     };
     app.get('/api/calibration', route(() => overview()));
+    app.get('/api/project-versions/:id/plan', route(req => ({ plan: workPlan(Number(req.params.id)) })));
     app.post('/api/projects/:id/retype', route(req => ({ changed: retype(Number(req.params.id), req.body?.type) })));
     app.post('/api/type-fixes/:batch/undo', route(req => ({ changed: undoRetype(Number(req.params.batch)) })));
   }
 
-  return { analyse, overview, retype, undoRetype, registerRoutes };
+  return { analyse, overview, workPlan, retype, undoRetype, registerRoutes };
 }

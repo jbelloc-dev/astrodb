@@ -530,6 +530,15 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     }));
   }
 
+  /** The lights a version was started with, by reference (hash or id). */
+  function versionLights(versionId: number) {
+    const v = getVersion(versionId);
+    if (v.legacy) throw new ProjectError(409, 'D’un processat antic no se’n saben els lights');
+    const p = getProject(v.project_id);
+    const refs = (db.prepare('SELECT light_ref FROM project_version_lights WHERE version_id = ?').all(versionId) as { light_ref: string }[]).map(r => r.light_ref);
+    return { project: { name: p.name as string, origin: p.origin as Origin, version_no: v.version_no }, refs };
+  }
+
   /** Object key of a catalogue row, as used to assign it to a project. */
   const keyOf = (r: { telescope?: string | null; file_path?: string | null; object_name?: string | null }) =>
     scopedKey(originOf(r), objectKey(r.object_name));
@@ -541,5 +550,5 @@ export function createProjects(deps: { db: Database.Database; dir?: string }) {
     );
   }
 
-  return { root, keyOf, projectByKey, storageProblem, list, create, start, addLegacy, close, setNotes, removeVersion, merge, split, saveFile, filePath, registerRoutes };
+  return { root, versionLights, keyOf, projectByKey, storageProblem, list, create, start, addLegacy, close, setNotes, removeVersion, merge, split, saveFile, filePath, registerRoutes };
 }

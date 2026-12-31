@@ -4,6 +4,7 @@ import {
   Images, Loader2, Play, Plus, RefreshCw, Search, Sparkles, Trash2, Upload, X
 } from 'lucide-react';
 import { formatBytes } from './DownloadZipModal';
+import { PreparePanel } from './PreparePanel';
 import { fetchCalibration, NeedsList } from './CalibrationView';
 import type { CalibrationData } from './CalibrationView';
 import { ORIGIN_LABEL } from '../utils/origin';
@@ -245,6 +246,8 @@ const ProjectDetail: React.FC<{
           onDone={async () => { await reload(); setForm(null); }} />
       )}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
+
+      {open && !form && <PreparePanel key={open.id} versionId={open.id} />}
 
       {needs.length > 0 && (
         <section className="border-t border-slate-700/60 pt-3 space-y-2">

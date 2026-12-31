@@ -23,7 +23,7 @@ function setup() {
     }
   };
   const projects = createProjects({ db, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'astrodb-')) });
-  const cal = createCalibration({ db, projects, exists: p => !!p && p.startsWith('ok/') });
+  const cal = createCalibration({ db, projects, sizeOf: p => (p?.startsWith('ok/') ? 100 : null) });
   const needs = (kind: string, name = 'M33') => {
     const o = cal.overview();
     const id = projects.list().projects.find(p => p.name === name && p.origin === 'trevinca')!.id;
@@ -97,4 +97,37 @@ test('processed projects and other telescopes ask for nothing', () => {
   const id = projects.list().projects.find(p => p.name === 'M33')!.id;
   projects.addLegacy(id, { processed_on: '2026-12-01' });
   assert.equal(cal.overview().missing.length, 0);
+});
+
+test('the working folder pairs lights with their flats by SESSION', () => {
+  const { add, cal, projects } = setup();
+  add({ type: 'LIGHT', day: '2026-08-10', count: 5 });
+  add({ type: 'LIGHT', day: '2026-12-10', count: 7 });
+  add({ type: 'LIGHT', day: '2026-12-10', count: 2, filter: 'Dual Ha / OII', path: 'ok/x' });
+  add({ type: 'LIGHT', day: '2026-12-11', count: 1, path: 'perdut/x' });
+  add({ type: 'FLAT', day: '2026-08-18', exp: 2 });
+  add({ type: 'FLAT', day: '2026-12-16', exp: 2 });
+  add({ type: 'DARK', day: '2026-12-16' });
+  add({ type: 'DARK', day: '2026-12-16', exp: 2 });
+  add({ type: 'DARK', day: '2026-12-16', exp: 300 });
+  const v = projects.start(projects.list().projects[0].id);
+  add({ type: 'LIGHT', day: '2026-12-20', count: 9 }); // captured later: not part of the version
+  const plan = cal.workPlan(v);
+  const dirs: Record<string, number> = {};
+  for (const f of plan.files) { const d = f.path.split('/').slice(0, -1).join('/'); dirs[d] = (dirs[d] || 0) + 1; }
+  assert.deepEqual(dirs, {
+    'M33_v1/LIGHTS/IR/SESSION_1': 5, 'M33_v1/LIGHTS/IR/SESSION_2': 7, 'M33_v1/LIGHTS/Dual Ha - OII/SESSION_0': 2,
+    'M33_v1/FLATS/IR/SESSION_1': 20, 'M33_v1/FLATS/IR/SESSION_2': 20, 'M33_v1/DARKS/180s_-10C': 20, 'M33_v1/DARKS/2s_-10C': 20
+  });
+  assert.deepEqual([plan.missing, plan.counts.lights, plan.counts.without_flat, plan.counts.without_dark, plan.total_bytes], [1, 14, 2, 0, 9400]);
+  assert.equal(new Set(plan.files.map(f => f.path)).size, plan.files.length);
+});
+
+test('projects from other telescopes get their lights only', () => {
+  const { add, cal, projects } = setup();
+  add({ type: 'LIGHT', day: '2022-11-05', object: 'M51', tel: 'T24', count: 3 });
+  add({ type: 'DARK', day: '2022-11-05', tel: 'T24' });
+  const plan = cal.workPlan(projects.start(projects.list().projects[0].id));
+  assert.deepEqual([plan.files.length, plan.files[0].path.startsWith('M51_v1/LIGHTS/IR/')], [3, true]);
+  assert.throws(() => cal.workPlan(projects.addLegacy(projects.list().projects[0].id, { processed_on: '2023-01-01' })), (e: any) => e.status === 409);
 });

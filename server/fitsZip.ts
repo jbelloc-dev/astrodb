@@ -174,7 +174,7 @@ export function createFitsZip(deps: { db: Database.Database; root: string }) {
   }
 
   /** Streams the ZIP to the response. Never buffers file contents. */
-  function stream(p: ZipPlan, res: Response) {
+  function stream(p: ZipPlan, res: Response, fileName = zipFileName(p)) {
     const zip = new yazl.ZipFile();
     let aborted = false;
     let current: fs.ReadStream | null = null;
@@ -211,7 +211,7 @@ export function createFitsZip(deps: { db: Database.Database; root: string }) {
     }
 
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${zipFileName(p)}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Accel-Buffering', 'no');
     res.setHeader('X-AstroDB-Files', String(p.entries.length));

@@ -322,7 +322,7 @@ const duplicates = createDuplicateTools({
 
 const fitsZip = createFitsZip({ db, root: nasScanner.root });
 
-const projects = createProjects({ db });
+const projects = createProjects({ db, previewsDir: path.join(DATA_DIR, 'previews') });
 
 const calibration = createCalibration({
   db,

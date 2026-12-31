@@ -63,6 +63,29 @@ async function api(url: string, method = 'GET', body?: unknown) {
   return data;
 }
 
+/** A final file: its picture (opens large) and the link to the original. */
+function FinalFile({ file: f }: { file: ProjectFile; key?: number }) {
+  const [failed, setFailed] = useState(false);
+  const url = `/api/project-files/${f.id}`;
+  const jpg = /\.jpe?g$/i.test(f.file_name);
+  return (
+    <li className="w-40 text-xs">
+      <a href={failed ? `${url}?download=1` : `${url}/preview`} target={failed ? undefined : '_blank'} rel="noreferrer" className="group block">
+        <span className="h-28 rounded-md bg-[#0D1117] border border-slate-700 group-hover:border-slate-500 flex items-center justify-center overflow-hidden">
+          {failed
+            ? <FileImage className="w-7 h-7 text-slate-500" />
+            : <img src={`${url}/preview`} alt={f.file_name} loading="lazy" onError={() => setFailed(true)} className="w-full h-full object-cover" />}
+        </span>
+        <span className="block mt-1 text-slate-200 break-all">{f.file_name}</span>
+      </a>
+      {failed && !jpg && <span className="block text-slate-400">Sense previsualització</span>}
+      <a href={`${url}?download=1`} className="inline-flex items-center gap-1 text-slate-400 hover:text-white">
+        <Download className="w-3 h-3" /> {formatBytes(f.file_size)}
+      </a>
+    </li>
+  );
+}
+
 /** XHR and not fetch: it is the only one that reports upload progress. */
 function uploadFile(versionId: number, file: File, onProgress: (fraction: number) => void) {
   return new Promise<void>((resolve, reject) => {
@@ -286,23 +309,7 @@ const ProjectDetail: React.FC<{
           {v.notes && <p className="text-xs text-slate-300 whitespace-pre-wrap max-w-prose">{v.notes}</p>}
           {v.files.length > 0 && (
             <ul className="flex flex-wrap gap-3">
-              {v.files.map(f => {
-                const url = `/api/project-files/${f.id}`;
-                const jpg = /\.jpe?g$/i.test(f.file_name);
-                return (
-                  <li key={f.id} className="w-40 text-xs">
-                    <a href={jpg ? url : `${url}?download=1`} target={jpg ? '_blank' : undefined} rel="noreferrer" className="group block">
-                      <span className="h-28 rounded-md bg-[#0D1117] border border-slate-700 group-hover:border-slate-500 flex items-center justify-center overflow-hidden">
-                        {jpg ? <img src={url} alt={f.file_name} loading="lazy" className="w-full h-full object-cover" /> : <FileImage className="w-7 h-7 text-slate-500" />}
-                      </span>
-                      <span className="block mt-1 text-slate-200 break-all">{f.file_name}</span>
-                    </a>
-                    <a href={`${url}?download=1`} className="inline-flex items-center gap-1 text-slate-400 hover:text-white">
-                      <Download className="w-3 h-3" /> {formatBytes(f.file_size)}
-                    </a>
-                  </li>
-                );
-              })}
+              {v.files.map(f => <FinalFile key={f.id} file={f} />)}
             </ul>
           )}
         </section>

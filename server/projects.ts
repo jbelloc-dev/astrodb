@@ -21,7 +21,7 @@ import { createPreviews } from './previews';
  *    taken at iTelescope and M31 from Trevinca are two. See originOf().
  *  - A version is one processing of a project. Starting one takes a snapshot of
  *    the lights available at that moment, so frames captured later show up as
- *    new. Closing it keeps the notes and the final TIFF/JPG files.
+ *    new. Closing it keeps the notes and the final TIFF/JPG/XISF files.
  *  - "Legacy" versions are processings made before this module existed: their
  *    lights are unknown, so everything captured up to their date counts as used.
  *  - Final files go to PROCESSED_DIR, a folder apart from the (read-only)
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS project_files (
 /** Keys from other telescopes carry a prefix, so they never meet Trevinca's. */
 const scopedKey = (origin: Origin, key: string) => (origin === 'altres' ? `ALTRES|${key}` : key);
 
-const FINAL_EXT = /\.(tiff?|jpe?g)$/i;
+const FINAL_EXT = /\.(tiff?|jpe?g|xisf)$/i;
 const UNIDENTIFIED = new Set(['', 'DESCONEGUT', 'UNKNOWN']);
 const TRASH_DIR = '_eliminats';
 
@@ -443,7 +443,7 @@ export function createProjects(deps: { db: Database.Database; dir?: string; prev
     const problem = storageProblem();
     if (problem) throw new ProjectError(503, problem);
     const name = safeName(typeof rawName === 'string' ? rawName : '', '');
-    if (!FINAL_EXT.test(name)) throw new ProjectError(415, 'Només es poden desar fitxers TIFF o JPG');
+    if (!FINAL_EXT.test(name)) throw new ProjectError(415, 'Només es poden desar fitxers TIFF, JPG o XISF');
     if (!Number.isSafeInteger(expectedSize) || expectedSize <= 0) throw new ProjectError(400, 'El fitxer és buit o no se’n sap la mida');
 
     const rel = path.join(versionFolder(v), name);
@@ -502,6 +502,7 @@ export function createProjects(deps: { db: Database.Database; dir?: string; prev
   async function previewPath(fileId: number): Promise<string> {
     const f = filePath(fileId);
     if (/\.jpe?g$/i.test(f.name)) return f.abs;
+    if (/\.xisf$/i.test(f.name)) throw new ProjectError(422, 'Els XISF no tenen previsualització');
     try {
       return await previews.get(f.abs, f.sha256);
     } catch (err) {
@@ -533,9 +534,18 @@ export function createProjects(deps: { db: Database.Database; dir?: string; prev
     app.post('/api/project-versions/:id/close', route(req => { close(id(req), req.body); }));
     app.post('/api/project-versions/:id/notes', route(req => { setNotes(id(req), req.body); }));
     app.delete('/api/project-versions/:id', route(req => ({ moved_to: removeVersion(id(req)) })));
-    app.put('/api/project-versions/:id/files', route(async req => ({
-      file: await saveFile(id(req), req.query.name, Number(req.headers['content-length']), req)
-    })));
+    app.put('/api/project-versions/:id/files', route(async req => {
+      try {
+        return { file: await saveFile(id(req), req.query.name, Number(req.headers['content-length']), req) };
+      } catch (err) {
+        // Answering while the browser is still sending makes a proxy in front
+        // (Tailscale) say 502 and hides the reason: let the upload finish first.
+        if (!req.destroyed && !req.readableEnded) {
+          await new Promise<void>(resolve => { req.on('end', resolve).on('close', resolve).on('error', () => resolve()).resume(); });
+        }
+        throw err;
+      }
+    }));
     app.get('/api/project-files/:id/preview', route(async (req, res) => {
       const file = await previewPath(id(req));
       if (res.destroyed) return;

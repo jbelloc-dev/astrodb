@@ -15,9 +15,12 @@ import {
   Filter,
   RotateCcw,
   BarChart3,
-  Copy
+  Copy,
+  FolderKanban
 } from 'lucide-react';
 import { AstroStats } from '../types/fits';
+
+export type AppSection = 'projects' | 'catalogue';
 
 interface HeaderProps {
   stats: AstroStats | null;
@@ -34,6 +37,8 @@ interface HeaderProps {
   onOpenExport: () => void;
   onOpenStats: () => void;
   onOpenDuplicates: () => void;
+  section: AppSection;
+  onSectionChange: (section: AppSection) => void;
   isLoadingSamples: boolean;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
@@ -54,6 +59,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenExport,
   onOpenStats,
   onOpenDuplicates,
+  section,
+  onSectionChange,
   isLoadingSamples,
   searchQuery = '',
   onSearchChange
@@ -96,8 +103,24 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
+          {/* Main sections */}
+          <nav className="flex items-center bg-[#0D1117] border border-slate-700 rounded-md p-0.5" aria-label="Seccions">
+            {([['projects', 'Projectes', FolderKanban], ['catalogue', 'Catàleg de fotos', LayoutGrid]] as const).map(([key, label, Icon]) => (
+              <button
+                key={key}
+                id={`tab-${key}`}
+                onClick={() => onSectionChange(key)}
+                aria-current={section === key ? 'page' : undefined}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap transition ${section === key ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+
           {/* Center search bar (desktop) */}
-          {onSearchChange && (
+          {section === 'catalogue' && onSearchChange && (
             <div className="hidden lg:flex items-center relative flex-1 max-w-sm mx-4">
               <input
                 type="text"
@@ -111,7 +134,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
 
           {/* Action buttons */}
-          <div className="flex flex-wrap items-center gap-2">
+          {section === 'catalogue' && <div className="flex flex-wrap items-center gap-2">
             
             {/* Import Directory (Primary Theme Button) */}
             <button
@@ -202,11 +225,11 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-          </div>
+          </div>}
         </div>
 
         {/* Bottom row: Astronomical Summary Status Bar (Updates dynamically with filters) */}
-        {totalImagesCount > 0 && (
+        {section === 'catalogue' && totalImagesCount > 0 && (
           <div className="mt-2.5 pt-2 border-t border-slate-700/40 flex flex-wrap items-center justify-between text-xs text-slate-400 gap-y-2">
             <div className="flex flex-wrap items-center gap-3 sm:gap-4">
               

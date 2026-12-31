@@ -1,3 +1,4 @@
+import { RepairPanel } from './RepairPanel';
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Copy, RefreshCw, Trash2, CheckCircle2, AlertTriangle, HardDrive, ShieldCheck } from 'lucide-react';
 import { DuplicateReport } from '../types/fits';
@@ -146,6 +147,7 @@ export const DuplicatesModal: React.FC<DuplicatesModalProps> = ({ isOpen, onClos
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <RepairPanel onFinished={() => { onResolved([]); load(); }} />
           {notice && (
             <div className="flex items-start gap-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-px" />

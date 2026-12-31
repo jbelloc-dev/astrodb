@@ -163,6 +163,34 @@ export class SqlStorage {
     return Array.from(combinedMap.values()).sort((a, b) => time(b.date_obs) - time(a.date_obs));
   }
 
+  /**
+   * Leaves out frames that were removed from the catalogue on purpose (repeated
+   * rows of old imports), so this browser neither shows nor uploads them again.
+   * Its own copy goes too, unless it holds the original FITS.
+   */
+  private static async withoutRemoved(serverItems: FitsMetadata[], localItems: FitsMetadata[]): Promise<FitsMetadata[]> {
+    const serverIds = new Set(serverItems.map(s => s.id));
+    const ids = localItems.filter(item => !serverIds.has(item.id)).map(item => item.id);
+    if (ids.length === 0) return localItems;
+    try {
+      const res = await fetch('/api/images/removed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+      const removed = new Set<string>((await res.json()).removed || []);
+      if (removed.size === 0) return localItems;
+      const gone = localItems.filter(item => removed.has(item.id) && !item.rawBlob);
+      if (gone.length > 0) {
+        const store = (await this.getIdb()).transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE);
+        for (const item of gone) store.delete(item.id);
+      }
+      return localItems.filter(item => !removed.has(item.id));
+    } catch {
+      return localItems;
+    }
+  }
+
   private static reconciled = false;
 
   /**
@@ -213,7 +241,7 @@ export class SqlStorage {
       if (!rest) return this.fetchImages();
       serverItems = first.concat(rest);
     }
-    const localItems = await localPromise;
+    const localItems = await this.withoutRemoved(serverItems, await localPromise);
     this.reconcileWithServer(serverItems, localItems);
     return this.mergeWithLocal(serverItems, localItems);
   }
@@ -392,10 +420,11 @@ export class SqlStorage {
    * browser's IndexedDB rows; falls back to IndexedDB alone when offline.
    */
   public static async fetchImages(params: Record<string, any> = {}): Promise<FitsMetadata[]> {
-    const [localItems, serverItems] = await Promise.all([
+    const [allLocal, serverItems] = await Promise.all([
       this.readLocalItems(),
       this.fetchServerPage(params, params.limit ?? 10_000_000)
     ]);
+    const localItems = serverItems ? await this.withoutRemoved(serverItems, allLocal) : allLocal;
     if (serverItems && Object.keys(params).length === 0) {
       this.reconcileWithServer(serverItems, localItems);
     }

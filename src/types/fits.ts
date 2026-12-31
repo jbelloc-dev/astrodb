@@ -47,6 +47,7 @@ export interface FitsFilterState {
   image_type: string; // 'ALL', 'LIGHT', 'DARK', 'FLAT', 'BIAS'
   filter_name: string; // 'ALL', 'Ha', 'OIII', 'SII', 'L', 'R', 'G', 'B', etc.
   object_name: string; // 'ALL' or specific target
+  origin: 'ALL' | 'trevinca' | 'altres'; // own telescope at Trevinca or any other
   min_exposure: number;
   max_exposure: number;
   min_temp: number;

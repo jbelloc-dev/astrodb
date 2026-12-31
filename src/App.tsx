@@ -23,7 +23,7 @@ import { DEFAULT_FILTERS, filterAndSortImages, distinctNames, countCaptureDays }
 import { SqlStorage } from './utils/sqlStorage';
 import { useDebouncedValue } from './utils/useDebouncedValue';
 
-import { Header } from './components/Header';
+import { Header, AppSection } from './components/Header';
 import { FilterSidebar } from './components/FilterSidebar';
 import { ImageGrid } from './components/ImageGrid';
 import { ImageTable } from './components/ImageTable';
@@ -34,6 +34,7 @@ import { ExportModal } from './components/ExportModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { DuplicatesModal } from './components/DuplicatesModal';
 import { DownloadZipModal } from './components/DownloadZipModal';
+import { ProjectsView } from './components/ProjectsView';
 import { StatsDashboard } from './components/StatsDashboard';
 
 
@@ -54,6 +55,7 @@ export default function App() {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isDuplicatesOpen, setIsDuplicatesOpen] = useState(false);
+  const [section, setSection] = useState<AppSection>('projects');
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
   const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
   const [selectedImage, setSelectedImage] = useState<FitsMetadata | null>(null);
@@ -256,6 +258,7 @@ export default function App() {
       filters.image_type,
       filters.filter_name,
       filters.object_name,
+      filters.origin,
       filters.min_exposure,
       filters.max_exposure,
       filters.min_temp,
@@ -416,13 +419,25 @@ export default function App() {
         onOpenExport={() => setIsExportOpen(true)}
         onOpenStats={() => setIsStatsOpen(true)}
         onOpenDuplicates={() => setIsDuplicatesOpen(true)}
+        section={section}
+        onSectionChange={setSection}
         isLoadingSamples={isLoadingSamples}
         searchQuery={filters.search}
         onSearchChange={(q) => setFilters(prev => ({ ...prev, search: q }))}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex flex-col lg:flex-row gap-5">
+      {/* Projects: status, versions and final files */}
+      {section === 'projects' && (
+        <ProjectsView
+          onShowLights={(objectName, origin) => {
+            setFilters({ ...DEFAULT_FILTERS, object_name: objectName, origin, image_type: 'LIGHT' });
+            setSection('catalogue');
+          }}
+        />
+      )}
+
+      {/* Photo catalogue */}
+      {section === 'catalogue' && <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex flex-col lg:flex-row gap-5">
         
         {/* Left Filter Sidebar (Shown only when toggled on by user) */}
         {images.length > 0 && isFilterSidebarOpen && (
@@ -673,7 +688,7 @@ export default function App() {
 
         </div>
 
-      </main>
+      </main>}
 
       {/* Directory Scanner Modal */}
       <DirectoryScanner
